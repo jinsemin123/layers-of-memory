@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#11120e">
 <title>LAYERS OF MEMORY — 기억의 지층</title>
 <link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./archive-reading.css">
 </head>
 <body>
 <main class="archive">
@@ -29,11 +30,20 @@
   <h1 id="title">LAYERS OF<br><em>MEMORY</em></h1>
   <p class="subtitle">기억의 지층</p>
   <p class="description">사진 한 장, 편지 한 통, 오래 머물렀던 장소.<br>시민들의 일상이 쌓여 진해의 역사가 됩니다.</p>
+  <div class="reading-start">
+    <button id="reading-start" class="reading-start__button" type="button" aria-describedby="reading-start-caption" disabled>기록 열람하기 <span aria-hidden="true">→</span></button>
+    <small id="reading-start-caption" class="reading-start__caption">EXPLORE THE ARCHIVE</small>
+  </div>
 </section>
 <p id="status" role="status">기록 보관실을 불러오는 중입니다.</p>
 <footer>
  <p class="control" id="room-help">1, 7, 10, 16번 서랍을 눌러 가까이 보기</p>
  <div class="view"><button id="reset" disabled>처음 시점</button><button id="full" aria-pressed="false">공간만 보기</button></div>
+ <nav class="reading-nav" aria-label="기록 순서" hidden>
+   <button type="button" class="reading-nav__arrow" id="reading-previous" aria-label="이전 기록">←</button>
+   <span class="reading-nav__position" id="reading-position" aria-live="polite" tabindex="-1"></span>
+   <button type="button" class="reading-nav__arrow" id="reading-next" aria-label="다음 기록">→</button>
+ </nav>
 </footer>
 </main>
 <script type="module" src="./room.js"></script>

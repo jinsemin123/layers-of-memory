@@ -18,7 +18,8 @@ const finishes = new Map();
 
 function finish(kind) {
   if (finishes.has(kind)) return finishes.get(kind);
-  const paper = kind === 'paper';
+  const folderStock = kind === 'folder';
+  const paper = kind === 'paper' || folderStock;
   const steel = kind === 'steel';
   const size = kind === 'enamel' ? 1024 : 512;
   const random = randomGenerator(paper ? 702 : steel ? 183 : 17);
@@ -38,6 +39,15 @@ function finish(kind) {
     }
   }
 
+  const patches = folderStock ? Float32Array.from({ length: 81 }, () => random() - .5) : null;
+  function fiberDensity(x, y) {
+    const u = 8 * x / size;
+    const v = 8 * y / size;
+    const sample = Math.floor(v) * 9 + Math.floor(u);
+    const lerp = THREE.MathUtils.lerp;
+    return lerp(lerp(patches[sample], patches[sample + 1], u % 1),
+      lerp(patches[sample + 9], patches[sample + 10], u % 1), v % 1);
+  }
   const diffuse = new Uint8Array(size * size * 4);
   const relief = new Uint8Array(diffuse.length);
   const rough = new Uint8Array(diffuse.length);
@@ -46,11 +56,11 @@ function finish(kind) {
       const index = y * size + x;
       const offset = index * 4;
       const grain = random() - .5;
-      const cloud = Math.sin(x * .011 + y * .007) * Math.sin(y * .019 - x * .009) +
-        .32 * Math.sin(y * .035 + x * .028);
+      const cloud = folderStock ? fiberDensity(x, y) :
+        Math.sin(x * .011 + y * .007) * Math.sin(y * .019 - x * .009) + .32 * Math.sin(y * .035 + x * .028);
       const stroke = wear[index] / 255;
       const edge = Math.min(x, y, size - 1 - x, size - 1 - y);
-      const rub = paper || steel ? 0 : Math.exp(-edge / 11) * Math.max(0, cloud + grain);
+      const rub = steel || (paper && !folderStock) ? 0 : Math.exp(-edge / 11) * Math.max(0, cloud + grain);
       const brushed = steel ? 2.8 * Math.sin(y * 1.77 + x * .018) : 0;
       const tone = (paper ? 241 : 235) + cloud * (paper ? 2.8 : 5) +
         grain * 8 + brushed + stroke * (paper ? -11 : 23) + rub * 11;
@@ -235,50 +245,80 @@ function drawerHardware(group, metal, darkMetal, paper, id) {
 // A single portrait geometry fits the tray when rolled sideways.
 const folderWidth = .236;
 const folderHeight = .351;
-const folderThickness = .014;
+const folderThickness = .0046;
 const folderTabHeight = .017;
 const foldAxis = new THREE.Vector3(0, 0, 1);
 const drawerLean = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -.045);
 const storedRotation = drawerLean.clone().multiply(new THREE.Quaternion().setFromAxisAngle(foldAxis, Math.PI / 2));
 
+function paperPanel(material, width, height, thickness, curl, phase, flex = false) {
+  // A closed edge gives the sheet thickness without an extruded bevel. The
+  // central area stays flat so a drawing can sit on the top sheet later.
+  const geometry = new THREE.BoxGeometry(width, height, thickness, 16, 20, 1);
+  const vertices = geometry.attributes.position;
+  const colors = [];
+  const bend = [];
+  for (let i = 0; i < vertices.count; i++) {
+    const x = vertices.getX(i) / width + .5;
+    const y = vertices.getY(i) / height + .5;
+    const edgeX = THREE.MathUtils.smoothstep(Math.abs(2 * x - 1), .78, 1);
+    const edgeY = THREE.MathUtils.smoothstep(Math.abs(2 * y - 1), .78, 1);
+    const wave = .28 * edgeX * Math.sin(y * 11 + phase) + .22 * edgeY * Math.sin(x * 8 - phase);
+    const corner = edgeX * edgeY * (.64 + .15 * Math.sin(phase + y));
+    const spine = (1 - x) ** 24;
+    const shade = 1 - .035 * Math.max(edgeX, edgeY) - .05 * spine;
+    vertices.setZ(i, vertices.getZ(i) + curl * (wave + corner));
+    colors.push(shade, shade, shade);
+    if (flex) bend.push(0, 0, .004 * x ** 2 * (.85 + .15 * Math.sin(y * Math.PI)));
+  }
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  if (flex) {
+    geometry.morphAttributes.position = [new THREE.Float32BufferAttribute(bend, 3)];
+    geometry.morphTargetsRelative = true;
+  }
+  const sheet = new THREE.Mesh(geometry, material);
+  // Sub-millimetre layering is shaded locally to avoid shadow-map aliasing.
+  sheet.userData.isThinSheet = true;
+  return sheet;
+}
+
 function folders(group, cabinetScale) {
-  const stocks = ['#a87a45', '#ab7843', '#bd8d53', '#997344', '#c39961', '#b4834e'].map(tone =>
-    new THREE.MeshStandardMaterial({ ...finish('paper'), color: tone, roughness: .98, bumpScale: .00028 })
-  );
-  const stock = stocks[0];
-  const binding = new THREE.MeshStandardMaterial({ ...finish('paper'), color: '#89653b', roughness: .97, bumpScale: .0002 });
-  const paper = new THREE.MeshStandardMaterial({
-    ...finish('paper'), color: '#faf4e2', roughness: .98, bumpScale: .00019, side: THREE.DoubleSide
+  const mattePaper = color => new THREE.MeshPhysicalMaterial({
+    ...finish('folder'), color, roughness: 1, specularIntensity: .14, bumpScale: .00018, vertexColors: true
   });
-  const edges = new THREE.MeshStandardMaterial({ color: '#bca783', roughness: .96 });
-  const fold = new THREE.MeshStandardMaterial({ ...finish('paper'), color: '#a77b46', roughness: .98, bumpScale: .00014 });
+  const stocks = ['#a87a45', '#ab7843', '#bd8d53', '#997344', '#c39961', '#b4834e'].map(mattePaper);
+  const stock = stocks[0];
+  const leaves = ['#ddd0b3', '#eae0c5', '#f4e9d2', '#faf4e2'].map(mattePaper);
   const rear = -folderThickness / 2;
   const template = new THREE.Group();
   const cover = new THREE.Group();
   cover.position.x = -folderWidth / 2;
   template.add(cover);
-  plate(template, stock, folderWidth, folderHeight, .0012, .0012, 0, 0, rear);
-  plate(template, stock, .058, .021, .001, .002, .055, folderHeight / 2 + .005, rear);
-  plate(template, binding, .0065, folderHeight - .002, folderThickness * .43, .00075, -folderWidth / 2, 0, rear);
-  plate(template, fold, .005, folderHeight - .009, .0006, .0005, -folderWidth / 2 + .005, 0, rear + .002);
-  plate(cover, stock, folderWidth, folderHeight, .0012, .0012, folderWidth / 2, 0, -rear);
-  for (const [leaf, x, z, direction] of [[template, 0, rear + .002, 1], [cover, folderWidth / 2, -rear - .004, -1]]) {
-    plate(leaf, edges, folderWidth - .021, folderHeight - .020, .002, .0008, x, 0, z);
-    const sheet = new THREE.PlaneGeometry(folderWidth - .023, folderHeight - .022, 24, 24);
-    const positions = sheet.attributes.position;
-    const uv = sheet.attributes.uv;
-    for (let i = 0; i < positions.count; i++) {
-      const u = uv.getX(i);
-      const v = uv.getY(i);
-      const curl = .0015 * u ** 6 * (.26 + (2 * v - 1) ** 2) +
-        .0006 * Math.sin(Math.PI * u) * Math.sin(Math.PI * v);
-      positions.setZ(i, direction * curl);
+  const back = paperPanel(stock, folderWidth, folderHeight, .00039, -.00065, .7);
+  back.position.z = rear;
+  const tab = paperPanel(stock, .058, .021, .00035, -.00035, 1.2);
+  tab.position.set(.055, folderHeight / 2 + .005, rear + .00009);
+  const crease = paperPanel(mattePaper('#a78256'), .004, folderHeight - .003, .00023, .00010, .4);
+  crease.position.set(-folderWidth / 2 + .0006, 0, rear + .00025);
+  crease.userData.showWhenOpen = true;
+  template.add(back, tab, crease);
+  const front = paperPanel(stock, folderWidth, folderHeight, .00039, .00076, 1.5, true);
+  front.position.set(folderWidth / 2, 0, -rear);
+  cover.add(front);
+
+  for (const side of [1, -1]) {
+    const panel = side > 0 ? template : cover;
+    for (let i = 0; i < leaves.length; i++) {
+      const phase = i * .7 + side;
+      const sheet = paperPanel(leaves[i], folderWidth - .008 - i * .0013, folderHeight - .010 - i * .0015,
+        .00016, side * (.00019 + .00019 * i), phase);
+      const offset = (i - 1.5) * .00042;
+      sheet.position.set((side > 0 ? 0 : folderWidth / 2) + offset, -offset, side * (rear + .00045 + i * .00034));
+      sheet.userData.showWhenOpen = i > 0;
+      if (i === leaves.length - 1) sheet.name = side > 0 ? 'right-document' : 'left-document';
+      panel.add(sheet);
     }
-    sheet.computeVertexNormals();
-    const topSheet = new THREE.Mesh(sheet, paper);
-    topSheet.position.set(x + .0005, -.001, z + (direction > 0 ? .00335 : -.00135));
-    topSheet.userData.isThinSheet = true;
-    leaf.add(topSheet);
   }
 
   const random = randomGenerator(932);
@@ -296,14 +336,15 @@ function folders(group, cabinetScale) {
     folder.traverse(mesh => {
       if (!mesh.isMesh) return;
       if (mesh.material === stock) mesh.material = stocks[i % stocks.length];
-      if (mesh.material === paper || mesh.material === fold) {
+      if (mesh.userData.showWhenOpen) {
         mesh.visible = false;
         inside.push(mesh);
       }
     });
     group.add(mount);
     mount.add(folder);
-    entries.push({ mount, restY, folder, cover: folder.children[0], inside });
+    const cover = folder.children[0];
+    entries.push({ mount, restY, folder, cover, front: cover.children[0], inside });
     z -= .028 + random() * .004;
   }
   return entries;
@@ -344,7 +385,7 @@ function contactShadow(parent) {
 }
 
 function extractFolder(scene, entries, id) {
-  const { mount, folder, cover, inside } = entries[2];
+  const { mount, folder, cover, front, inside } = entries[2];
   const origin = new THREE.Vector3();
   const destination = new THREE.Vector3();
   const ray = new THREE.Vector3();
@@ -370,6 +411,7 @@ function extractFolder(scene, entries, id) {
         folder.position.set(0, 0, 0);
         folder.quaternion.copy(storedRotation);
         cover.rotation.y = 0;
+        front.morphTargetInfluences[0] = 0;
         for (const surface of inside) surface.visible = false;
       }
       return;
@@ -408,6 +450,7 @@ function extractFolder(scene, entries, id) {
     folder.quaternion.copy(drawerLean).slerp(camera.quaternion, travel)
       .multiply(roll.setFromAxisAngle(foldAxis, (1 - travel) * Math.PI / 2));
     cover.rotation.y = -Math.PI * unfold;
+    front.morphTargetInfluences[0] = Math.sin(Math.PI * unfold);
     for (const surface of inside) surface.visible = unfold > 0;
   };
 }

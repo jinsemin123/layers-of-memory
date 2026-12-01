@@ -1,0 +1,65 @@
+.reading-start {
+  position: absolute;
+  top: calc(100% + .9rem);
+  left: 0;
+  white-space: nowrap;
+}
+
+.reading-start__button {
+  display: inline-flex;
+  align-items: center;
+  gap: .55em;
+  border-color: #bd9b6b;
+}
+
+.reading-start__button span {
+  color: #dfbb85;
+  transition: transform .2s ease, color .2s ease;
+}
+
+.reading-start__button:hover:not(:disabled) span,
+.reading-start__button:focus-visible span {
+  color: #fee2be;
+  transform: translateX(.18rem);
+}
+
+.reading-start__caption {
+  display: block;
+  margin-top: .4rem;
+  color: #c9a879;
+  font: .62rem/1.2 Georgia, serif;
+  letter-spacing: .12em;
+}
+
+/* Keep the start control off the reading view when the introduction is shown manually. */
+.archive[data-reading-session]:not(.scene-only) .reading-start {
+  visibility: hidden;
+}
+
+.reading-nav:not([hidden]) {
+  position: absolute;
+  left: 50%;
+  bottom: 17px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: stretch;
+  gap: .35rem;
+  white-space: nowrap;
+}
+
+.reading-nav__arrow {
+  min-width: 2.2rem;
+  padding-inline: .6rem;
+  border-color: #bd9b6b99;
+}
+
+.reading-nav__position {
+  display: grid;
+  place-items: center;
+  padding-inline: .65rem;
+  background: #151510b8;
+  color: #eadcc0;
+  font-size: .83rem;
+  letter-spacing: .04em;
+  pointer-events: none;
+}
