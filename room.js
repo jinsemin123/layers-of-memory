@@ -10,6 +10,12 @@ const canvas = document.querySelector('#room-view');
 const reset = document.querySelector('#reset');
 const full = document.querySelector('#full');
 const archive = document.querySelector('.archive');
+const intro = document.querySelector('.intro');
+const readingStart = document.querySelector('#reading-start');
+const readingNav = document.querySelector('.reading-nav');
+const readingPrevious = document.querySelector('#reading-previous');
+const readingNext = document.querySelector('#reading-next');
+const readingPosition = document.querySelector('#reading-position');
 const status = document.querySelector('#status');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const cameraDuration = 1250;
@@ -94,6 +100,7 @@ async function start() {
   let transition = null;
   let folderProgress = 0;
   let folderMotion = null;
+  let focusReadingPosition = false;
 
   function schedule() {
     if (!halted && request === null) request = requestAnimationFrame(render);
@@ -138,6 +145,7 @@ async function start() {
     const hasFocus = !atStart || Boolean(cameraTarget);
     if (hasFocus !== focusedView) {
       focusedView = hasFocus;
+      archive.toggleAttribute('data-reading-session', hasFocus);
       introOverride = null;
       updateIntro();
     }
@@ -150,7 +158,8 @@ async function start() {
       if (folderChanged || (resized && folderProgress > 0)) {
         activeDrawer.presentFolder(folderProgress, model.camera, frameRect, roomRect);
       }
-      renderer.shadowMap.needsUpdate ||= shadowsChanged || folderChanged || (resized && folderProgress > 0);
+      // Thin paper receives the cabinet shadow without casting into its shadow map.
+      renderer.shadowMap.needsUpdate ||= shadowsChanged;
       renderCamera.copy(model.camera);
       renderCamera.projectionMatrix.premultiply(frameToViewport);
       renderCamera.projectionMatrixInverse.copy(renderCamera.projectionMatrix).invert();
@@ -160,7 +169,8 @@ async function start() {
     for (const drawer of drawers) placeButton(drawer.button, drawer.project(), frameRect, roomRect);
     const resetLabel = folderProgress > 0 ? '서류철 닫기' : '처음 시점';
     if (reset.textContent !== resetLabel) reset.textContent = resetLabel;
-    reset.disabled = atStart && !cameraTransition && !activeDrawer && !requestedDrawer;
+    reset.disabled = atHome();
+    updateReadingControls();
 
     if (cameraTransition || transition || folderMotion ||
       (folderChanged && folderProgress === 0 && activeDrawer !== requestedDrawer)) schedule();
@@ -258,19 +268,75 @@ async function start() {
 
   function select(drawer) {
     requestedDrawer = drawer;
+    if (!drawer) focusReadingPosition = false;
+    readingStart.disabled = !atHome();
+    readingNav.hidden = true;
     schedule();
+  }
+
+  function atHome() {
+    return currentView === defaultView && !cameraTransition && !activeDrawer && !requestedDrawer;
+  }
+
+  function isReading() {
+    return activeDrawer !== null && activeDrawer === requestedDrawer && folderProgress === 1 &&
+      !cameraTransition && !transition && !folderMotion;
+  }
+
+  function updateReadingControls() {
+    readingStart.disabled = !atHome();
+    readingNav.hidden = !isReading();
+    if (readingNav.hidden) return;
+
+    const index = drawers.indexOf(activeDrawer);
+    const number = String(index + 1).padStart(2, '0');
+    const total = String(drawers.length).padStart(2, '0');
+    const text = `${number} / ${total} · ${drawerLabels[activeDrawer.id].text}`;
+    if (readingPosition.textContent !== text) readingPosition.textContent = text;
+    readingPrevious.disabled = index === 0;
+    readingNext.disabled = index === drawers.length - 1;
+    if (focusReadingPosition) {
+      focusReadingPosition = false;
+      readingPosition.focus({ preventScroll: true });
+    }
+  }
+
+  function readDrawer(drawer, moveFocus = false) {
+    if (!drawer || halted || (!atHome() && !isReading())) return false;
+    if (focusedView && drawer !== activeDrawer && introOverride !== null) {
+      introOverride = null;
+      updateIntro();
+    }
+    focusReadingPosition = moveFocus;
+    select(requestedDrawer === drawer ? null : drawer);
+    return true;
+  }
+
+  function turnRecord(direction) {
+    if (isReading()) readDrawer(drawers[drawers.indexOf(activeDrawer) + direction], true);
   }
 
   for (const drawer of drawers) {
     drawer.button.setAttribute('aria-label', `${drawer.id}번 서랍 ${drawerLabels[drawer.id].text} 열기`);
-    drawer.button.addEventListener('click', () => {
-      if (!halted) select(requestedDrawer === drawer ? null : drawer);
-    });
+    drawer.button.addEventListener('click', () => readDrawer(drawer));
   }
 
+  readingStart.addEventListener('click', () => {
+    if (!atHome() || !readDrawer(drawers[0], true) || reduceMotion.matches) return;
+    // Keep the introduction visible just long enough for its exit fade.
+    intro.animate([{ opacity: 1, visibility: 'visible' }, { opacity: 0, visibility: 'visible' }], 250);
+  });
+  readingPrevious.addEventListener('click', () => turnRecord(-1));
+  readingNext.addEventListener('click', () => turnRecord(1));
+
   window.addEventListener('keydown', event => {
-    if (!halted && event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (halted || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Escape') {
       select(null);
+    } else if (isReading() && !event.shiftKey && !event.repeat &&
+      (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      turnRecord(event.key === 'ArrowLeft' ? -1 : 1);
     }
   });
   reset.addEventListener('click', () => {
@@ -286,6 +352,8 @@ async function start() {
     canvas.classList.remove('visible');
     for (const drawer of drawers) drawer.button.hidden = true;
     reset.disabled = true;
+    readingStart.disabled = true;
+    readingNav.hidden = true;
     reset.textContent = '처음 시점';
     status.textContent = '3D 연결이 끊겼습니다. 페이지를 새로고침해 주세요.';
   });
