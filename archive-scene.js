@@ -2,12 +2,19 @@ import * as THREE from './vendor/three.module.min.js';
 import { createDrawer, roomReflections } from './drawer-scene.js';
 
 export const photo = { width: 1672, height: 941 };
-export const defaultView = Object.freeze({ yaw: 0, lift: 0 });
-export const limits = Object.freeze({ yaw: .53, liftUp: .68, liftDown: -.29 });
 
 export const principal = { x: 836, y: 435 };
 export const focal = 1380;
 export const distance = 3.22;
+const referenceFov = THREE.MathUtils.radToDeg(2 * Math.atan(photo.height / (2 * focal)));
+export const defaultView = { position: [0, 0, distance], target: [0, 0, 0], fov: referenceFov };
+// Alternate drawer placement to leave the opposite half of the frame clear.
+export const drawerViews = {
+  1: { position: [-.085, .597, 2.431], target: [-.371, .265, .20], fov: 41.5 },
+  7: { position: [ .411, .236, 1.948], target: [ .199, -.301, .20], fov: 38.3 },
+  10: { position: [-.443, .582, 2.090], target: [-.169, .013, .20], fov: 36.4 },
+  16: { position: [ .102, -.080, 1.879], target: [ .332, -.578, .20], fov: 39.9 }
+};
 const scale = distance / focal;
 const cutouts = [
   { id: 1, x: 425, y: 238, width: 198, height: 124 },
@@ -96,7 +103,7 @@ export function createArchiveScene() {
   lighting(scene);
 
   const camera = new THREE.PerspectiveCamera(
-    THREE.MathUtils.radToDeg(2 * Math.atan(photo.height / (2 * focal))),
+    referenceFov,
     photo.width / photo.height, .05, 12
   );
   camera.setViewOffset(photo.width, photo.height, photo.width / 2 - principal.x, photo.height / 2 - principal.y, photo.width, photo.height);
@@ -125,7 +132,6 @@ export function createArchiveScene() {
 
   const ray = new THREE.Vector3();
   const point = new THREE.Vector3();
-  const viewDirection = new THREE.Vector3();
   const edgeCoordinates = [-1, -.75, -.5, -.25, 0, .25, .5, .75, 1];
   const viewportEdges = edgeCoordinates.flatMap(edge => [[edge, -1], [edge, 1], [-1, edge], [1, edge]]);
 
@@ -146,13 +152,10 @@ export function createArchiveScene() {
     return true;
   }
 
-  function view(yaw, lift) {
-    // Looking along the banks moves the eye through the room as well as turning
-    // it. The translation reveals parallax between the floor and cabinet walls.
-    const signedLift = lift >= 0 ? lift : lift * .78;
-    camera.position.set(-yaw * .50, signedLift * .83, distance - Math.abs(yaw) * 2.45 - Math.abs(lift) * .43);
-    viewDirection.set(Math.sin(yaw), -signedLift * .39, -Math.cos(yaw)).add(camera.position);
-    camera.lookAt(viewDirection);
+  function view(pose) {
+    camera.position.fromArray(pose.position);
+    camera.lookAt(...pose.target);
+    camera.fov = pose.fov;
     camera.updateMatrixWorld(true);
 
     // A single source photograph covers a finite cone. Keep the view inside
@@ -172,6 +175,6 @@ export function createArchiveScene() {
       camera.updateProjectionMatrix();
     }
   }
-  view(defaultView.yaw, defaultView.lift);
+  view(defaultView);
   return { scene, camera, drawers, view, capturesVisibleWalls };
 }
