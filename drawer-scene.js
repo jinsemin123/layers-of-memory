@@ -193,6 +193,7 @@ function folders(group) {
   const cover = stocks.map(tone => new THREE.MeshStandardMaterial({ map: surfaceMap(tone, true), roughness: .94 }));
   const pages = new THREE.MeshStandardMaterial({ map: surfaceMap('#c8ae7b', true), roughness: 1 });
 
+  const entries = [];
   let z = -.057;
   for (let i = 0; i < 16; i++) {
     const height = .207 + random() * .056;
@@ -208,8 +209,10 @@ function folders(group) {
     plate(paperFolder, stock, width, height + .003, .0012, .0012, 0, height / 2, -thickness / 2);
     const tabX = ((i % 3) - 1) * .104;
     plate(paperFolder, stock, .088 + random() * .017, .021, .001, .002, tabX, height + .007, -thickness / 2);
+    entries.push({ mesh: paperFolder, restY: paperFolder.position.y, width, height, thickness, stock, tabX });
     z -= .028 + random() * .004;
   }
+  return entries;
 }
 
 function stationaryPocket(parent) {
@@ -246,6 +249,110 @@ function contactShadow(parent) {
   return shadow;
 }
 
+function extractFolder(scene, entries, id) {
+  const selected = entries[2];
+  const { width, height, thickness, stock, tabX } = selected;
+  const folder = new THREE.Group();
+  const cover = new THREE.Group();
+  folder.add(cover);
+  scene.add(folder);
+
+  const binding = new THREE.MeshStandardMaterial({ color: '#7f592e', roughness: .93 });
+  const paper = new THREE.MeshStandardMaterial({ map: surfaceMap('#f1e7cf', true), roughness: .93 });
+  const edges = new THREE.MeshStandardMaterial({ color: '#bca783', roughness: .96 });
+  const fold = new THREE.MeshStandardMaterial({ color: '#a77b46', roughness: .94 });
+  const rear = -thickness / 2;
+  const front = thickness / 2;
+  plate(folder, stock, width, height + .003, .0012, .0012, width / 2, 0, rear);
+  plate(folder, stock, .095, .021, .001, .002, width / 2 + tabX, height / 2 + .007, rear);
+  plate(folder, binding, .013, height - .002, thickness * .70, .0013, .001, 0, rear);
+  plate(folder, fold, .009, height - .009, .001, .0007, .007, 0, rear + .002);
+  plate(cover, stock, width, height, .0012, .0012, width / 2, 0, 0);
+
+  // Paper is attached to each inside surface, with blank faces and visible edges.
+  for (const [leaf, direction, z] of [[folder, 1, rear + .002], [cover, -1, -.004]]) {
+    for (let sheet = 0; sheet < 3; sheet++) {
+      plate(leaf, sheet === 2 ? paper : edges, width - .031 - sheet * .0014, height - .026,
+        .00065, .001, width / 2 + .004 + sheet * .001, -.001 - sheet * .0012,
+        z + sheet * .00115 * direction);
+    }
+  }
+  folder.traverse(mesh => {
+    if (mesh.isMesh) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+    }
+  });
+  folder.visible = false;
+
+  const origin = new THREE.Vector3();
+  const originRotation = new THREE.Quaternion();
+  const restScale = new THREE.Vector3();
+  const destination = new THREE.Vector3();
+  const toward = new THREE.Vector3();
+  const presentationScale = new THREE.Vector3();
+  const viewportSide = id < 10 ? .726 : .274;
+  const phase = (value, start, end) => {
+    const t = THREE.MathUtils.clamp((value - start) / (end - start), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+
+  return function present(progress, camera, frameRect, roomRect) {
+    for (const [index, entry] of entries.entries()) {
+      const delay = index * .0075;
+      const slide = THREE.MathUtils.clamp((progress - delay) / .125, 0, 1);
+      const motion = Math.sin(slide * Math.PI);
+      entry.mesh.position.y = entry.restY + motion * (.014 + index % 3 * .004);
+    }
+    const lifting = progress > .18;
+    selected.mesh.visible = !lifting;
+    folder.visible = lifting;
+    if (!lifting) return;
+
+    selected.mesh.localToWorld(origin.set(-width / 2, height / 2, 0));
+    selected.mesh.getWorldQuaternion(originRotation);
+    selected.mesh.getWorldScale(restScale);
+
+    // Project the opened folio into the visible screen, using the same fixed
+    // camera as the cabinet. Scaling is limited to the presentation stage.
+    const rise = phase(progress, .18, .43);
+    const travel = phase(progress, .43, .76);
+    const unfold = phase(progress, .75, 1);
+    const widthOnFrame = .515 * roomRect.width / frameRect.width;
+    // Allow space for the near edge's perspective swing, then return the
+    // spine to its exact half-screen position as the cover rests flat.
+    const swing = id < 10 ? -.067 * Math.sin(Math.PI * unfold ** .65) : .094 * Math.sin(Math.PI * unfold);
+    const centerX = roomRect.left + roomRect.width * (viewportSide + swing);
+    const centerY = roomRect.top + roomRect.height * .49;
+    const screenX = 2 * (centerX - frameRect.left) / frameRect.width - 1;
+    const screenY = 1 - 2 * (centerY - frameRect.top) / frameRect.height;
+    const depth = camera.projectionMatrix.elements[0] * width / widthOnFrame;
+    // Keep a tall presentation while limiting distortion on portrait screens.
+    const displayHeight = Math.min(roomRect.height * .82, roomRect.width * .68);
+    const heightOnFrame = displayHeight / frameRect.height;
+    presentationScale.set(1, 2 * depth * heightOnFrame /
+      (camera.projectionMatrix.elements[5] * (height + .020)), 1);
+    toward.set(screenX, screenY, .15).unproject(camera).sub(camera.position).normalize();
+    destination.copy(camera.position).addScaledVector(toward,
+      depth / toward.dot(camera.getWorldDirection(originDirection)));
+
+    folder.position.copy(origin);
+    const croppedHeight = Math.max(0, 1 - roomRect.height / frameRect.height);
+    folder.position.y += rise * (height + .021 - .38 * croppedHeight);
+    folder.position.lerp(destination, travel);
+    folder.position.y += Math.sin(Math.PI * travel) * .036;
+    folder.quaternion.copy(originRotation).slerp(camera.quaternion, travel);
+    folder.scale.copy(restScale).lerp(presentationScale, travel);
+    // The cover comes closer to the camera halfway through the swing.
+    // Finish the vertical expansion as the two leaves settle flat.
+    folder.scale.y = THREE.MathUtils.lerp(restScale.y, presentationScale.y, travel * (.45 + .55 * unfold));
+    cover.position.z = THREE.MathUtils.lerp(front, rear + .002, unfold);
+    cover.rotation.y = -Math.PI * unfold;
+  };
+}
+
+const originDirection = new THREE.Vector3();
+
 export function createDrawer(scene, id, center, width, height) {
   const cabinet = new THREE.Group();
   cabinet.position.copy(center);
@@ -272,7 +379,7 @@ export function createDrawer(scene, id, center, width, height) {
     box(group, nickel, .008, .018, trayDepth - .02, x + sign * .005, -.090, -trayDepth / 2);
     box(group, agedMount, .004, .006, trayDepth - .028, x + sign * .009, -.083, -trayDepth / 2);
   }
-  folders(group);
+  const presentFolder = extractFolder(scene, folders(group), id);
   drawerHardware(group, nickel, agedMount, agedPaper, id);
 
   group.traverse(object => {
@@ -297,5 +404,5 @@ export function createDrawer(scene, id, center, width, height) {
   }
 
   place(0);
-  return { place, frontCorners };
+  return { place, frontCorners, presentFolder };
 }

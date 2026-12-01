@@ -12,7 +12,8 @@ const archive = document.querySelector('.archive');
 const status = document.querySelector('#status');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const cameraDuration = 1250;
-const drawerDuration = 500;
+const drawerDuration = 500 / 1.5;
+const folderDuration = 2180;
 const openingLead = 290;
 const ease = t => t * t * (3 - 2 * t);
 const mix = THREE.MathUtils.lerp;
@@ -73,6 +74,8 @@ async function start() {
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   const model = createArchiveScene();
+  const renderCamera = model.camera.clone();
+  const frameToViewport = new THREE.Matrix4();
   const drawers = model.drawers.map(drawer => ({
     ...drawer,
     button: document.querySelector(`[data-drawer="${drawer.id}"]`),
@@ -88,14 +91,29 @@ async function start() {
   let requestedDrawer = null;
   let activeDrawer = null;
   let transition = null;
+  let folderProgress = 0;
+  let folderMotion = null;
 
   function schedule() {
     if (!halted && request === null) request = requestAnimationFrame(render);
   }
 
-  function resize(frameRect) {
-    const pixelWidth = Math.max(1, Math.round(Math.min(2100, frameRect.width * Math.min(devicePixelRatio || 1, 1.75))));
-    renderer.setSize(pixelWidth, Math.round(pixelWidth * photo.height / photo.width), false);
+  function resize(frameRect, roomRect) {
+    const pixelRatio = Math.min(devicePixelRatio || 1, 1.75, 2100 / roomRect.width);
+    renderer.setSize(Math.max(1, Math.round(roomRect.width * pixelRatio)),
+      Math.max(1, Math.round(roomRect.height * pixelRatio)), false);
+    canvas.style.left = `${roomRect.left - frameRect.left}px`;
+    canvas.style.top = `${roomRect.top - frameRect.top}px`;
+    canvas.style.width = `${roomRect.width}px`;
+    canvas.style.height = `${roomRect.height}px`;
+
+    // The larger canvas extends beyond the photo on narrow screens while
+    // preserving the approved camera projection at every existing pixel.
+    const xScale = frameRect.width / roomRect.width;
+    const yScale = frameRect.height / roomRect.height;
+    const xShift = 2 * (frameRect.left - roomRect.left) / roomRect.width + xScale - 1;
+    const yShift = 1 - yScale - 2 * (frameRect.top - roomRect.top) / roomRect.height;
+    frameToViewport.set(xScale, 0, 0, xShift, 0, yScale, 0, yShift, 0, 0, 1, 0, 0, 0, 0, 1);
     needsResize = false;
   }
 
@@ -107,11 +125,14 @@ async function start() {
     const cameraChanged = previousView !== currentView;
     if (cameraChanged) model.view(currentView);
     const openDrawer = activeDrawer !== null && activeDrawer.amount > 0;
+    const priorFolderProgress = folderProgress;
+    advanceFolder(now);
+    const folderChanged = priorFolderProgress !== folderProgress;
 
     const frameRect = frame.getBoundingClientRect();
     const roomRect = room.getBoundingClientRect();
     const resized = needsResize;
-    if (resized) resize(frameRect);
+    if (resized) resize(frameRect, roomRect);
     const atStart = currentView === defaultView;
     const hasFocus = !atStart || Boolean(cameraTarget);
     if (hasFocus !== focusedView) {
@@ -124,14 +145,23 @@ async function start() {
     }
     projection.show(!atStart);
     if (openDrawer) {
-      renderer.shadowMap.needsUpdate ||= shadowsChanged;
-      renderer.render(model.scene, model.camera);
+      if (folderChanged || (resized && folderProgress > 0)) {
+        activeDrawer.presentFolder(folderProgress, model.camera, frameRect, roomRect);
+      }
+      renderer.shadowMap.needsUpdate ||= shadowsChanged || folderChanged || (resized && folderProgress > 0);
+      renderCamera.copy(model.camera);
+      renderCamera.projectionMatrix.premultiply(frameToViewport);
+      renderCamera.projectionMatrixInverse.copy(renderCamera.projectionMatrix).invert();
+      renderer.render(model.scene, renderCamera);
     }
     canvas.classList.toggle('visible', openDrawer);
     for (const drawer of drawers) placeButton(drawer.button, drawer.project(), frameRect, roomRect);
+    const resetLabel = folderProgress > 0 ? '서류철 닫기' : '처음 시점';
+    if (reset.textContent !== resetLabel) reset.textContent = resetLabel;
     reset.disabled = atStart && !cameraTransition && !activeDrawer && !requestedDrawer;
 
-    if (cameraTransition || transition) schedule();
+    if (cameraTransition || transition || folderMotion ||
+      (folderChanged && folderProgress === 0 && activeDrawer !== requestedDrawer)) schedule();
   }
 
   function focusCamera(drawer, now) {
@@ -154,7 +184,27 @@ async function start() {
     if (t === 1) cameraTransition = null;
   }
 
+  function advanceFolder(now) {
+    const to = Number(activeDrawer !== null && activeDrawer === requestedDrawer &&
+      activeDrawer.amount === 1 && cameraTransition === null);
+    if (folderMotion?.to !== to) {
+      if (folderProgress === to || reduceMotion.matches) {
+        folderProgress = to;
+        folderMotion = null;
+      } else {
+        folderMotion = { from: folderProgress, to, now };
+      }
+    }
+    if (!folderMotion) return;
+    const distance = Math.abs(folderMotion.from - to);
+    const t = Math.min(1, (now - folderMotion.now) / (folderDuration * distance));
+    folderProgress = t === 1 ? to : mix(folderMotion.from, to, t);
+    if (t === 1) folderMotion = null;
+  }
+
   function advanceDrawer(now) {
+    // The drawer stays open until the very last frame of reinsertion.
+    if (folderProgress > 0) return false;
     let shadowsChanged = false;
     function place(drawer, amount) {
       drawer.amount = amount;
@@ -233,13 +283,16 @@ async function start() {
     canvas.classList.remove('visible');
     for (const drawer of drawers) drawer.button.hidden = true;
     reset.disabled = true;
+    reset.textContent = '처음 시점';
     status.textContent = '3D 연결이 끊겼습니다. 페이지를 새로고침해 주세요.';
   });
 
-  new ResizeObserver(() => {
+  const resizeObserver = new ResizeObserver(() => {
     needsResize = true;
     schedule();
-  }).observe(frame);
+  });
+  resizeObserver.observe(frame);
+  resizeObserver.observe(room);
   status.textContent = '';
   schedule();
 }
