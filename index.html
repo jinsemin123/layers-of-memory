@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#11120e">
+<title>LAYERS OF MEMORY — 기억의 지층</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main class="archive">
+<div id="room" aria-label="진해우체국의 기억을 담은 3D 기록 보관실"></div>
+<div class="shade"></div>
+<header>
+  <div class="identity"><span class="stamp" aria-hidden="true">〒</span><div>진해우체국 <small>JINHAE POST OFFICE</small></div></div>
+  <span class="section"><i></i> 기록 보관실</span>
+</header>
+<section class="intro" aria-labelledby="title">
+  <p class="eyebrow"><span></span> JINHAE MEMORY ARCHIVE</p>
+  <h1 id="title">LAYERS OF<br><em>MEMORY</em></h1>
+  <p class="subtitle">기억의 지층</p>
+  <p class="description">사진 한 장, 편지 한 통, 오래 머물렀던 장소.<br>시민들의 일상이 쌓여 진해의 역사가 됩니다.</p>
+</section>
+<p id="status" role="status">기록 보관실을 불러오는 중입니다.</p>
+<footer>
+ <div class="control"><span class="drag-icon" aria-hidden="true">✥</span><span>드래그 또는 방향키로 둘러보기</span></div>
+ <div class="view"><button id="reset" disabled>처음 시점</button><button id="full" aria-pressed="false" disabled>공간만 보기</button></div>
+</footer>
+</main>
+<script type="module" src="./room.js"></script>
+</body>
+</html>
