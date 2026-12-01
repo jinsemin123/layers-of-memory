@@ -1,5 +1,5 @@
 import * as THREE from './vendor/three.module.min.js';
-import { createArchiveScene, defaultView, limits, photo } from './archive-scene.js';
+import { createArchiveScene, defaultView, drawerViews, photo } from './archive-scene.js';
 import { createPhotoProjection } from './photo-projection.js';
 
 const photograph = document.querySelector('#archive-image');
@@ -11,11 +11,36 @@ const full = document.querySelector('#full');
 const archive = document.querySelector('.archive');
 const status = document.querySelector('#status');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const cameraDuration = 1250;
+const drawerDuration = 500;
+const openingLead = 290;
+const ease = t => t * t * (3 - 2 * t);
+const mix = THREE.MathUtils.lerp;
 
-full.addEventListener('click', () => {
-  const sceneOnly = archive.classList.toggle('scene-only');
+function interpolateView(from, to, progress) {
+  return {
+    position: from.position.map((value, i) => mix(value, to.position[i], progress)),
+    target: from.target.map((value, i) => mix(value, to.target[i], progress)),
+    fov: mix(from.fov, to.fov, progress)
+  };
+}
+
+let sceneOnlyPreference = false;
+let introOverride = null;
+let focusedView = false;
+
+function updateIntro() {
+  const sceneOnly = introOverride ?? (focusedView || sceneOnlyPreference);
+  archive.classList.toggle('scene-only', sceneOnly);
   full.setAttribute('aria-pressed', String(sceneOnly));
   full.textContent = sceneOnly ? '소개 함께 보기' : '공간만 보기';
+}
+
+full.addEventListener('click', () => {
+  const showOnly = !archive.classList.contains('scene-only');
+  if (focusedView) introOverride = showOnly;
+  else sceneOnlyPreference = showOnly;
+  updateIntro();
 });
 
 function placeButton(button, { points, depth }, frameRect, roomRect) {
@@ -54,12 +79,10 @@ async function start() {
     amount: 0,
     renderedAmount: 0
   }));
-  const current = { ...defaultView };
-  const goal = { ...defaultView };
+  let currentView = defaultView;
+  let cameraTarget = null;
+  let cameraTransition = null;
   let request = null;
-  let previous = 0;
-  let pointer = null;
-  let suppressClick = false;
   let halted = false;
   let needsResize = true;
   let requestedDrawer = null;
@@ -78,26 +101,24 @@ async function start() {
 
   function render(now) {
     request = null;
-    const delta = previous ? Math.min(250, now - previous) : 16;
-    previous = now;
-    const factor = reduceMotion.matches ? 1 : 1 - Math.exp(-delta / 83);
-    let movingCamera = false;
-    let cameraChanged = false;
-    for (const key of ['yaw', 'lift']) {
-      const gap = goal[key] - current[key];
-      cameraChanged ||= gap !== 0;
-      current[key] = Math.abs(gap) < .00045 ? goal[key] : current[key] + gap * factor;
-      movingCamera ||= current[key] !== goal[key];
-    }
-    if (cameraChanged) model.view(current.yaw, current.lift);
+    const previousView = currentView;
+    updateCamera(now);
     const shadowsChanged = advanceDrawer(now);
+    const cameraChanged = previousView !== currentView;
+    if (cameraChanged) model.view(currentView);
     const openDrawer = activeDrawer !== null && activeDrawer.amount > 0;
 
     const frameRect = frame.getBoundingClientRect();
     const roomRect = room.getBoundingClientRect();
     const resized = needsResize;
     if (resized) resize(frameRect);
-    const atStart = current.yaw === 0 && current.lift === 0;
+    const atStart = currentView === defaultView;
+    const hasFocus = !atStart || Boolean(cameraTarget);
+    if (hasFocus !== focusedView) {
+      focusedView = hasFocus;
+      introOverride = null;
+      updateIntro();
+    }
     if (!atStart && (cameraChanged || resized)) {
       projection.render(model.camera, frameRect.width, frameRect.height);
     }
@@ -108,16 +129,29 @@ async function start() {
     }
     canvas.classList.toggle('visible', openDrawer);
     for (const drawer of drawers) placeButton(drawer.button, drawer.project(), frameRect, roomRect);
-    reset.disabled = atStart && goal.yaw === 0 && goal.lift === 0 && !activeDrawer && !requestedDrawer;
+    reset.disabled = atStart && !cameraTransition && !activeDrawer && !requestedDrawer;
 
-    if (movingCamera || transition) schedule();
-    else previous = 0;
+    if (cameraTransition || transition) schedule();
   }
 
-  function aim(yaw, lift) {
-    goal.yaw = THREE.MathUtils.clamp(yaw, -limits.yaw, limits.yaw);
-    goal.lift = THREE.MathUtils.clamp(lift, limits.liftDown, limits.liftUp);
-    schedule();
+  function focusCamera(drawer, now) {
+    if (cameraTarget === drawer) return;
+    cameraTarget = drawer;
+    const to = drawer ? drawerViews[drawer.id] : defaultView;
+    if (reduceMotion.matches) {
+      currentView = to;
+      cameraTransition = null;
+    } else {
+      cameraTransition = { from: currentView, to, started: now };
+    }
+  }
+
+  function updateCamera(now) {
+    if (!cameraTransition) return;
+    const { from, to, started } = cameraTransition;
+    const t = Math.min(1, (now - started) / cameraDuration);
+    currentView = t === 1 ? to : interpolateView(from, to, ease(t));
+    if (t === 1) cameraTransition = null;
   }
 
   function advanceDrawer(now) {
@@ -136,7 +170,7 @@ async function start() {
     if (transition) {
       const { from, to, started, duration } = transition;
       const t = Math.min(1, Math.max(0, (now - started) / duration));
-      place(activeDrawer, t === 1 ? to : THREE.MathUtils.lerp(from, to, t * t * (3 - 2 * t)));
+      place(activeDrawer, t === 1 ? to : mix(from, to, ease(t)));
       if (t === 1) transition = null;
     }
 
@@ -146,8 +180,12 @@ async function start() {
       activeDrawer = null;
       transition = null;
     }
-    if (!activeDrawer) activeDrawer = requestedDrawer;
-    if (!activeDrawer) return shadowsChanged;
+    if (!activeDrawer) {
+      focusCamera(requestedDrawer, now);
+      const approaching = cameraTransition && now - cameraTransition.started < cameraDuration - openingLead;
+      if (!requestedDrawer || approaching) return shadowsChanged;
+      activeDrawer = requestedDrawer;
+    }
 
     const target = Number(activeDrawer === requestedDrawer);
     if (transition?.to === target) return shadowsChanged;
@@ -157,11 +195,11 @@ async function start() {
       transition = null;
       if (target === 0) {
         activeDrawer = null;
-        // With reduced motion, settle the closing frame before replacing it.
-        if (requestedDrawer) schedule();
+        // A reduced-motion close still needs to hand back control to the camera.
+        schedule();
       }
     } else {
-      transition = { from: activeDrawer.amount, to: target, started: now, duration: 1000 * length };
+      transition = { from: activeDrawer.amount, to: target, started: now, duration: drawerDuration * length };
     }
     return shadowsChanged;
   }
@@ -172,53 +210,18 @@ async function start() {
   }
 
   for (const drawer of drawers) {
-    drawer.button.addEventListener('click', event => {
-      if (!halted && !(suppressClick && event.detail > 0)) select(requestedDrawer === drawer ? null : drawer);
+    drawer.button.addEventListener('click', () => {
+      if (!halted) select(requestedDrawer === drawer ? null : drawer);
     });
   }
 
-  room.addEventListener('pointerdown', event => {
-    if (halted || !event.isPrimary || event.button !== 0) return;
-    suppressClick = false;
-    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, yaw: goal.yaw, lift: goal.lift, active: false };
-  });
-  room.addEventListener('pointermove', event => {
-    if (!pointer || pointer.id !== event.pointerId) return;
-    const dx = event.clientX - pointer.x;
-    const dy = event.clientY - pointer.y;
-    if (!pointer.active) {
-      if (Math.hypot(dx, dy) < 6) return;
-      pointer.active = true;
-      suppressClick = true;
-      room.classList.add('is-dragging');
-      room.setPointerCapture(event.pointerId);
-    }
-    aim(pointer.yaw - dx * .0028, pointer.lift + dy * .0034);
-  });
-  function stopDrag(event) {
-    if (pointer?.id !== event.pointerId) return;
-    pointer = null;
-    room.classList.remove('is-dragging');
-  }
-  window.addEventListener('pointerup', stopDrag);
-  window.addEventListener('pointercancel', stopDrag);
-  room.addEventListener('lostpointercapture', stopDrag);
-
   window.addEventListener('keydown', event => {
-    if (halted || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.key === 'Escape') {
+    if (!halted && event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey) {
       select(null);
-      return;
     }
-    const offsets = { ArrowLeft: [-.082, 0], ArrowRight: [.082, 0], ArrowUp: [0, .105], ArrowDown: [0, -.105] };
-    if (!Object.hasOwn(offsets, event.key)) return;
-    event.preventDefault();
-    const [yaw, lift] = offsets[event.key];
-    aim(goal.yaw + yaw, goal.lift + lift);
   });
   reset.addEventListener('click', () => {
     room.focus({ preventScroll: true });
-    aim(defaultView.yaw, defaultView.lift);
     select(null);
   });
 

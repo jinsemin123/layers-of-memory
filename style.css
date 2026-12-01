@@ -6,8 +6,7 @@ body{margin:0}
 /* The photograph and drawer share a frame in original image coordinates. */
 .room-frame{position:absolute;left:50%;top:50%;width:max(100cqw,calc(100cqh * 1672 / 941));aspect-ratio:1672 / 941;transform:translate(-50%,-50%)}
 #archive-image{display:block;width:100%;height:auto}
-#room{isolation:isolate;cursor:grab;touch-action:none;user-select:none}
-#room.is-dragging,#room.is-dragging .drawer{cursor:grabbing}
+#room{isolation:isolate;user-select:none}
 #room:focus-visible{outline:2px solid #f2cf9c;outline-offset:-4px}
 #archive-image{pointer-events:none}
 #room-view{display:block;position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none}
@@ -43,10 +42,12 @@ button:disabled{opacity:.45;cursor:default}
 .scene-only header,.scene-only footer{filter:drop-shadow(0 1px 3px #000)}
 @media(max-width:630px){
  header{padding:17px 0}.intro{left:6%;top:71%}.shade{background:linear-gradient(0deg,#10110ef2 0%,#10110eb3 31%,transparent 57%,transparent 81%,#10110e9e)}
- .room-frame{left:calc(50% - 100cqh * 115 / 941)}
  .description{font-size:.91rem}.subtitle{margin:17px 0 10px}.eyebrow{margin-bottom:14px}
  footer{padding:11px 0}.control,.view{gap:6px}.control{margin:0;font-size:.7rem}button{font-size:.73rem;padding:8px}
 }
+/* Keep all cabinet controls and the full opened drawer visible on narrow screens. */
+@media(max-aspect-ratio:1672/941){.room-frame{width:100cqw}}
+@media(min-aspect-ratio:21/9){.room-frame{width:calc(100cqh * 1672 / 941)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
 .room-projection{position:absolute;inset:0;overflow:hidden;visibility:hidden;pointer-events:none}
