@@ -54,3 +54,22 @@ button:disabled{opacity:.45;cursor:default}
 .room-projection.visible{visibility:visible}
 .projection-tile{position:absolute;top:0;left:0;transform-origin:0 0}
 .projection-tile img{display:block;width:100%;height:100%}
+
+/* Leave the opposite half free of both room detail and controls. */
+.focus-space{display:none;position:absolute;inset-block:0;width:51%;background:#171912}
+[data-drawer-side] .focus-space{display:block;animation:focus-space-in .2s ease-out both}
+[data-drawer-side="left"] .focus-space{right:0}
+[data-drawer-side="right"] .focus-space{left:0}
+.focus-space::before{content:"";position:absolute;inset-block:0;width:3vw;pointer-events:none}
+[data-drawer-side="left"] .focus-space::before{right:100%;background:linear-gradient(90deg,transparent,#171912)}
+[data-drawer-side="right"] .focus-space::before{left:100%;background:linear-gradient(90deg,#171912,transparent)}
+[data-drawer-side="left"] :is(header,footer){right:53.3%}
+[data-drawer-side="right"] :is(header,footer){left:53.3%}
+[data-drawer-side] .intro{max-width:44%;left:4.3%}
+[data-drawer-side="right"] .intro{left:53.3%}
+[data-drawer-side] h1{font-size:clamp(1.8rem,5.4vw,6rem)}
+@media(max-width:850px){
+ [data-drawer-side] :is(.control,.section){display:none}
+}
+@keyframes focus-space-in{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){[data-drawer-side] .focus-space{animation:none}}
