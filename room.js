@@ -128,16 +128,7 @@ async function start() {
       renderer.render(model.scene, model.camera);
     }
     canvas.classList.toggle('visible', openDrawer);
-    const side = openDrawer && !cameraTransition ? (activeDrawer.id < 10 ? 'left' : 'right') : null;
-    if (side && archive.dataset.drawerSide !== side) archive.dataset.drawerSide = side;
-    if (!side && archive.hasAttribute('data-drawer-side')) delete archive.dataset.drawerSide;
-    const clickableRect = {
-      top: roomRect.top,
-      bottom: roomRect.bottom,
-      left: roomRect.left + (side === 'right' ? roomRect.width * .51 : 0),
-      right: roomRect.right - (side === 'left' ? roomRect.width * .51 : 0)
-    };
-    for (const drawer of drawers) placeButton(drawer.button, drawer.project(), frameRect, clickableRect);
+    for (const drawer of drawers) placeButton(drawer.button, drawer.project(), frameRect, roomRect);
     reset.disabled = atStart && !cameraTransition && !activeDrawer && !requestedDrawer;
 
     if (cameraTransition || transition) schedule();
@@ -240,7 +231,6 @@ async function start() {
     cancelAnimationFrame(request);
     request = null;
     canvas.classList.remove('visible');
-    delete archive.dataset.drawerSide;
     for (const drawer of drawers) drawer.button.hidden = true;
     reset.disabled = true;
     status.textContent = '3D 연결이 끊겼습니다. 페이지를 새로고침해 주세요.';
