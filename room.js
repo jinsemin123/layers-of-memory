@@ -9,6 +9,11 @@ const room = document.querySelector('#room');
 const canvas = document.querySelector('#room-view');
 const reset = document.querySelector('#reset');
 const full = document.querySelector('#full');
+const startReading = document.querySelector('#start-reading');
+const navigation = document.querySelector('.archive-nav');
+const previousRecord = document.querySelector('#previous-record');
+const nextRecord = document.querySelector('#next-record');
+const recordPosition = document.querySelector('#record-position');
 const archive = document.querySelector('.archive');
 const status = document.querySelector('#status');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -94,6 +99,7 @@ async function start() {
   let transition = null;
   let folderProgress = 0;
   let folderMotion = null;
+  let focusReadingControls = false;
 
   function schedule() {
     if (!halted && request === null) request = requestAnimationFrame(render);
@@ -138,6 +144,7 @@ async function start() {
     const hasFocus = !atStart || Boolean(cameraTarget);
     if (hasFocus !== focusedView) {
       focusedView = hasFocus;
+      archive.classList.toggle('reading-session', hasFocus);
       introOverride = null;
       updateIntro();
     }
@@ -160,7 +167,24 @@ async function start() {
     for (const drawer of drawers) placeButton(drawer.button, drawer.project(), frameRect, roomRect);
     const resetLabel = folderProgress > 0 ? '서류철 닫기' : '처음 시점';
     if (reset.textContent !== resetLabel) reset.textContent = resetLabel;
-    reset.disabled = atStart && !cameraTransition && !activeDrawer && !requestedDrawer;
+    const home = isHome();
+    const reading = isReading();
+    reset.disabled = home;
+    startReading.disabled = !home;
+    full.disabled = !home && !reading;
+    navigation.hidden = !reading;
+    if (reading) {
+      const index = drawers.indexOf(activeDrawer);
+      const title = drawerLabels[activeDrawer.id].text;
+      const label = `${String(index + 1).padStart(2, '0')} / ${String(drawers.length).padStart(2, '0')} · ${title}`;
+      if (recordPosition.textContent !== label) recordPosition.textContent = label;
+      previousRecord.disabled = index === 0;
+      nextRecord.disabled = index === drawers.length - 1;
+      if (focusReadingControls) {
+        recordPosition.focus({ preventScroll: true });
+        focusReadingControls = false;
+      }
+    }
 
     if (cameraTransition || transition || folderMotion ||
       (folderChanged && folderProgress === 0 && activeDrawer !== requestedDrawer)) schedule();
@@ -256,26 +280,66 @@ async function start() {
     return shadowsChanged;
   }
 
+  function isHome() {
+    return currentView === defaultView && !cameraTransition && !activeDrawer && !requestedDrawer;
+  }
+
+  function isReading() {
+    return activeDrawer !== null && activeDrawer === requestedDrawer && folderProgress === 1 &&
+      !cameraTransition && !transition && !folderMotion;
+  }
+
   function select(drawer) {
+    if (halted) return;
     requestedDrawer = drawer;
+    startReading.disabled = true;
+    navigation.hidden = true;
+    full.disabled = true;
+    if (drawer && focusedView) {
+      introOverride = null;
+      updateIntro();
+    }
+    if (!drawer) {
+      sceneOnlyPreference = false;
+      focusReadingControls = false;
+      if (isHome()) updateIntro();
+    }
     schedule();
+  }
+
+  function read(drawer, moveFocus = false) {
+    if (!drawer || halted || (!isHome() && !isReading())) return;
+    focusReadingControls = moveFocus;
+    select(requestedDrawer === drawer ? null : drawer);
+  }
+
+  function nextEntry(direction) {
+    if (!isReading()) return;
+    read(drawers[drawers.indexOf(activeDrawer) + direction], true);
   }
 
   for (const drawer of drawers) {
     drawer.button.setAttribute('aria-label', `${drawer.id}번 서랍 ${drawerLabels[drawer.id].text} 열기`);
-    drawer.button.addEventListener('click', () => {
-      if (!halted) select(requestedDrawer === drawer ? null : drawer);
-    });
+    drawer.button.addEventListener('click', () => read(drawer));
   }
+  startReading.addEventListener('click', () => {
+    if (isHome()) read(drawers[0], true);
+  });
+  previousRecord.addEventListener('click', () => nextEntry(-1));
+  nextRecord.addEventListener('click', () => nextEntry(1));
 
   window.addEventListener('keydown', event => {
-    if (!halted && event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (halted || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === 'Escape') {
       select(null);
+    } else if (isReading() && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      nextEntry(event.key === 'ArrowRight' ? 1 : -1);
     }
   });
   reset.addEventListener('click', () => {
-    room.focus({ preventScroll: true });
     select(null);
+    room.focus({ preventScroll: true });
   });
 
   canvas.addEventListener('webglcontextlost', event => {
@@ -286,6 +350,8 @@ async function start() {
     canvas.classList.remove('visible');
     for (const drawer of drawers) drawer.button.hidden = true;
     reset.disabled = true;
+    startReading.disabled = true;
+    navigation.hidden = true;
     reset.textContent = '처음 시점';
     status.textContent = '3D 연결이 끊겼습니다. 페이지를 새로고침해 주세요.';
   });
