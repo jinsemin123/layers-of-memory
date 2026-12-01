@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three.module.min.js';
 import { createArchiveScene, defaultView, limits, photo } from './archive-scene.js';
+import { createPhotoProjection } from './photo-projection.js';
 
 const photograph = document.querySelector('#archive-image');
 const frame = photograph.parentElement;
@@ -40,18 +41,18 @@ function placeButton(button, { points, depth }, frameRect, roomRect) {
 
 async function start() {
   await photograph.decode();
+  const projection = await createPhotoProjection(photograph, frame);
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
   renderer.setClearColor(0, 0);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
-  const model = createArchiveScene(photograph);
+  const model = createArchiveScene();
   const drawers = model.drawers.map(drawer => ({
     ...drawer,
     button: document.querySelector(`[data-drawer="${drawer.id}"]`),
     amount: 0,
-    target: 0,
-    transition: null
+    renderedAmount: 0
   }));
   const current = { ...defaultView };
   const goal = { ...defaultView };
@@ -61,6 +62,9 @@ async function start() {
   let suppressClick = false;
   let halted = false;
   let needsResize = true;
+  let requestedDrawer = null;
+  let activeDrawer = null;
+  let transition = null;
 
   function schedule() {
     if (!halted && request === null) request = requestAnimationFrame(render);
@@ -86,40 +90,27 @@ async function start() {
       movingCamera ||= current[key] !== goal[key];
     }
     if (cameraChanged) model.view(current.yaw, current.lift);
-    let movingDrawer = false;
-    let openDrawer = false;
-    let shadowsChanged = false;
-    for (const drawer of drawers) {
-      if (drawer.transition) {
-        const { from, started, duration } = drawer.transition;
-        const t = Math.min(1, Math.max(0, (now - started) / duration));
-        drawer.amount = THREE.MathUtils.lerp(from, drawer.target, t * t * (3 - 2 * t));
-        if (t === 1) drawer.transition = null;
-        else movingDrawer = true;
-      }
-      if (drawer.renderedAmount !== drawer.amount) {
-        drawer.place(drawer.amount);
-        drawer.renderedAmount = drawer.amount;
-        shadowsChanged = true;
-      }
-      openDrawer ||= drawer.amount > 0;
-    }
+    const shadowsChanged = advanceDrawer(now);
+    const openDrawer = activeDrawer !== null && activeDrawer.amount > 0;
 
     const frameRect = frame.getBoundingClientRect();
     const roomRect = room.getBoundingClientRect();
-    if (needsResize) resize(frameRect);
+    const resized = needsResize;
+    if (resized) resize(frameRect);
     const atStart = current.yaw === 0 && current.lift === 0;
-    const show3d = !atStart || openDrawer;
-    if (show3d) {
+    if (!atStart && (cameraChanged || resized)) {
+      projection.render(model.camera, frameRect.width, frameRect.height);
+    }
+    projection.show(!atStart);
+    if (openDrawer) {
       renderer.shadowMap.needsUpdate ||= shadowsChanged;
       renderer.render(model.scene, model.camera);
     }
-    canvas.classList.toggle('visible', show3d);
+    canvas.classList.toggle('visible', openDrawer);
     for (const drawer of drawers) placeButton(drawer.button, drawer.project(), frameRect, roomRect);
-    reset.disabled = atStart && goal.yaw === 0 && goal.lift === 0 &&
-      !openDrawer && drawers.every(drawer => drawer.target === 0);
+    reset.disabled = atStart && goal.yaw === 0 && goal.lift === 0 && !activeDrawer && !requestedDrawer;
 
-    if (movingCamera || movingDrawer) schedule();
+    if (movingCamera || transition) schedule();
     else previous = 0;
   }
 
@@ -129,24 +120,60 @@ async function start() {
     schedule();
   }
 
-  function activate(drawer, target) {
-    if (drawer.target === target) return;
-    drawer.target = target;
-    const length = Math.abs(target - drawer.amount);
-    if (reduceMotion.matches || length === 0) {
-      drawer.amount = target;
-      drawer.transition = null;
-    } else {
-      drawer.transition = { from: drawer.amount, started: performance.now(), duration: 1000 * length };
+  function advanceDrawer(now) {
+    let shadowsChanged = false;
+    function place(drawer, amount) {
+      drawer.amount = amount;
+      if (drawer.renderedAmount === amount) return;
+      drawer.place(amount);
+      drawer.renderedAmount = amount;
+      shadowsChanged = true;
+      const expanded = amount > 0;
+      drawer.button.setAttribute('aria-expanded', String(expanded));
+      drawer.button.setAttribute('aria-label', `${drawer.id}번 서랍 ${expanded ? '닫기' : '열기'}`);
     }
-    drawer.button.setAttribute('aria-expanded', String(Boolean(target)));
-    drawer.button.setAttribute('aria-label', `${drawer.id}번 서랍 ${target ? '닫기' : '열기'}`);
+
+    if (transition) {
+      const { from, to, started, duration } = transition;
+      const t = Math.min(1, Math.max(0, (now - started) / duration));
+      place(activeDrawer, t === 1 ? to : THREE.MathUtils.lerp(from, to, t * t * (3 - 2 * t)));
+      if (t === 1) transition = null;
+    }
+
+    // The latest request wins. Only the active drawer can move, and the
+    // next drawer takes ownership only after the active one reaches zero.
+    if (activeDrawer && activeDrawer !== requestedDrawer && activeDrawer.amount === 0) {
+      activeDrawer = null;
+      transition = null;
+    }
+    if (!activeDrawer) activeDrawer = requestedDrawer;
+    if (!activeDrawer) return shadowsChanged;
+
+    const target = Number(activeDrawer === requestedDrawer);
+    if (transition?.to === target) return shadowsChanged;
+    const length = Math.abs(target - activeDrawer.amount);
+    if (reduceMotion.matches || length === 0) {
+      place(activeDrawer, target);
+      transition = null;
+      if (target === 0) {
+        activeDrawer = null;
+        // With reduced motion, settle the closing frame before replacing it.
+        if (requestedDrawer) schedule();
+      }
+    } else {
+      transition = { from: activeDrawer.amount, to: target, started: now, duration: 1000 * length };
+    }
+    return shadowsChanged;
+  }
+
+  function select(drawer) {
+    requestedDrawer = drawer;
     schedule();
   }
 
   for (const drawer of drawers) {
     drawer.button.addEventListener('click', event => {
-      if (!halted && !(suppressClick && event.detail > 0)) activate(drawer, 1 - drawer.target);
+      if (!halted && !(suppressClick && event.detail > 0)) select(requestedDrawer === drawer ? null : drawer);
     });
   }
 
@@ -180,7 +207,7 @@ async function start() {
   window.addEventListener('keydown', event => {
     if (halted || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.key === 'Escape') {
-      for (const drawer of drawers) activate(drawer, 0);
+      select(null);
       return;
     }
     const offsets = { ArrowLeft: [-.082, 0], ArrowRight: [.082, 0], ArrowUp: [0, .105], ArrowDown: [0, -.105] };
@@ -192,7 +219,7 @@ async function start() {
   reset.addEventListener('click', () => {
     room.focus({ preventScroll: true });
     aim(defaultView.yaw, defaultView.lift);
-    for (const drawer of drawers) activate(drawer, 0);
+    select(null);
   });
 
   canvas.addEventListener('webglcontextlost', event => {
