@@ -40,8 +40,8 @@ function placeButton(button, { points, depth }, frameRect, roomRect) {
 
 async function start() {
   await photograph.decode();
-  const renderer = new THREE.WebGLRenderer({ canvas, alpha: false, antialias: true });
-  renderer.setClearColor('#201c13');
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  renderer.setClearColor(0, 0);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
