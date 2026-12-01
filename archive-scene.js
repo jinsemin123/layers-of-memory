@@ -5,11 +5,10 @@ export const photo = { width: 1672, height: 941 };
 export const defaultView = Object.freeze({ yaw: 0, lift: 0 });
 export const limits = Object.freeze({ yaw: .53, liftUp: .68, liftDown: -.29 });
 
-const principal = { x: 836, y: 435 };
-const focal = 1380;
-const distance = 3.22;
+export const principal = { x: 836, y: 435 };
+export const focal = 1380;
+export const distance = 3.22;
 const scale = distance / focal;
-const distanceFromSource = 2.85;
 const cutouts = [
   { id: 1, x: 425, y: 238, width: 198, height: 124 },
   { id: 7, x: 645, y: 496, width: 187, height: 122 },
@@ -20,32 +19,29 @@ const cutouts = [
 const frontPoint = (x, y) => new THREE.Vector3((x - principal.x) * scale, (principal.y - y) * scale, 0);
 const lowerLeft = frontPoint(210, 770);
 const upperRight = frontPoint(1462, 138);
-const bounds = {
+export const bounds = {
   left: lowerLeft.x, right: upperRight.x, bottom: lowerLeft.y, top: upperRight.y
 };
 
-function roomSurfaces(scene, texture) {
-  // Use the standard texture pipeline on every GPU. Sample the original
-  // camera projection into a fine mesh so oblique views keep the same UVs.
+function cabinetOcclusion(scene) {
+  // The photograph is composited by CSS. These meshes only write depth so
+  // the cabinet hides the sections of each 3D drawer still inside it.
   const material = new THREE.MeshBasicMaterial({
-    map: texture, side: THREE.DoubleSide, toneMapped: false
+    colorWrite: false, side: THREE.DoubleSide
   });
-  function surface(origin, across, up, columns = 1, rows = 1) {
-    const geometry = new THREE.PlaneGeometry(1, 1, columns, rows);
+  function surface(origin, across, up) {
+    const geometry = new THREE.PlaneGeometry(1, 1);
     const position = geometry.attributes.position;
-    const uv = geometry.attributes.uv;
     for (let i = 0; i < position.count; i++) {
       const u = position.getX(i) + .5;
       const v = position.getY(i) + .5;
       const x = origin[0] + across[0] * u + up[0] * v;
       const y = origin[1] + across[1] * u + up[1] * v;
       const z = origin[2] + across[2] * u + up[2] * v;
-      const projection = focal / (distance - z);
       position.setXYZ(i, x, y, z);
-      uv.setXY(i, (principal.x + x * projection) / photo.width,
-        1 - (principal.y - y * projection) / photo.height);
     }
     const mesh = new THREE.Mesh(geometry, material);
+    mesh.renderOrder = -1;
     scene.add(mesh);
     return mesh;
   }
@@ -67,14 +63,6 @@ function roomSurfaces(scene, texture) {
     }
   }
 
-  const { left, right, bottom, top } = bounds;
-  const z = distanceFromSource;
-  const height = top - bottom;
-  const width = right - left;
-  surface([left, bottom, 0], [0, 0, z], [0, height, 0], 64);
-  surface([right, bottom, 0], [0, 0, z], [0, height, 0], 64);
-  surface([left, bottom, 0], [width, 0, 0], [0, 0, z], 1, 64);
-  surface([left, top, 0], [width, 0, 0], [0, 0, z], 1, 64);
   return covers;
 }
 
@@ -102,13 +90,9 @@ function lighting(scene) {
   scene.add(fill);
 }
 
-export function createArchiveScene(image) {
+export function createArchiveScene() {
   const scene = new THREE.Scene();
-  const texture = new THREE.Texture(image);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  texture.needsUpdate = true;
-  const covers = roomSurfaces(scene, texture);
+  const covers = cabinetOcclusion(scene);
   lighting(scene);
 
   const camera = new THREE.PerspectiveCamera(
