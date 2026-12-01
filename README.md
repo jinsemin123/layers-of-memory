@@ -28,7 +28,7 @@ Windows에서 폴더를 터미널로 열려면 탐색기에서 해당 폴더를 
 
 ## GitHub Pages에서 열기
 
-1. `index.html`, `style.css`, `room.js`, `archive-scene.js`, `photo-projection.js`, `drawer-scene.js`, `assets/`, `vendor/`, `.nojekyll`을 GitHub 저장소의 같은 브랜치 최상위에 둡니다.
+1. `index.html`, `style.css`, `room.js`, `archive-scene.js`, `archive-labels.js`, `photo-projection.js`, `drawer-scene.js`, `assets/`, `vendor/`, `.nojekyll`을 GitHub 저장소의 같은 브랜치 최상위에 둡니다.
 2. 저장소의 **Settings → Pages**에서 **Source → Deploy from a branch**를 선택합니다.
 3. 파일을 올린 브랜치와 **/(root)** 를 선택하고 **Save**를 누릅니다.
 4. 배포가 끝나면 Pages 설정에 표시되는 **Visit site**를 누릅니다.

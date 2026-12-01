@@ -1,5 +1,6 @@
 import { Matrix4, Vector4 } from './vendor/three.module.min.js';
 import { bounds, distance, focal, photo, principal } from './archive-scene.js';
+import { photographLabels } from './archive-labels.js';
 
 // Each photograph region is the footprint of a plane in the reference camera.
 // The footprint boundaries meet at the same cabinet corners in every view.
@@ -21,6 +22,8 @@ const walls = [
 ];
 
 export async function createPhotoProjection(photograph, frame) {
+  const homeLabels = photographLabels(photo);
+  const projectedLabels = photographLabels(photo);
   const backdrop = document.createElement('div');
   backdrop.className = 'room-projection';
   backdrop.setAttribute('aria-hidden', 'true');
@@ -36,11 +39,14 @@ export async function createPhotoProjection(photograph, frame) {
     image.alt = '';
     image.src = photograph.currentSrc || photograph.src;
     tile.append(image);
+    if (wall.plane === 'z') tile.append(projectedLabels.layer);
     backdrop.append(tile);
     return { ...wall, tile, image };
   });
   await Promise.all(regions.map(({ image }) => image.decode()));
-  frame.insertBefore(backdrop, frame.querySelector('canvas'));
+  const sceneCanvas = frame.querySelector('#room-view');
+  frame.insertBefore(homeLabels.layer, sceneCanvas);
+  frame.insertBefore(backdrop, sceneCanvas);
 
   const viewProjection = new Matrix4();
   const ray = new Vector4();
@@ -48,6 +54,7 @@ export async function createPhotoProjection(photograph, frame) {
   const xBasis = new Vector4();
   const yBasis = new Vector4();
 
+  let openId = null;
   return {
     render(camera, width, height) {
       viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -72,8 +79,15 @@ export async function createPhotoProjection(photograph, frame) {
         tile.style.transform = `matrix3d(${[...column(xBasis), ...column(yBasis), 0, 0, 1, 0, ...column(origin)].join(',')})`;
       }
     },
+    setOpen(id) {
+      if (openId === id) return;
+      openId = id;
+      homeLabels.setOpen(id);
+      projectedLabels.setOpen(id);
+    },
     show(visible) {
       backdrop.classList.toggle('visible', visible);
+      homeLabels.layer.hidden = visible;
     }
   };
 }

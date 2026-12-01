@@ -1,4 +1,5 @@
 import * as THREE from './vendor/three.module.min.js';
+import { labelInk } from './archive-labels.js';
 
 // Model dimensions are the calibration of the original central 10 drawer.
 const drawerWidth = 188 * 3.22 / 1380;
@@ -13,42 +14,85 @@ function randomGenerator(seed) {
   };
 }
 
-const surfaceMaps = new Map();
+const finishes = new Map();
 
-function surfaceMap(base, paper = false) {
-  const key = `${base}:${paper}`;
-  if (surfaceMaps.has(key)) return surfaceMaps.get(key);
-  const size = 256;
-  const bytes = new Uint8Array(size * size * 4);
-  const random = randomGenerator(paper ? 702 : 17);
-  const baseColor = new THREE.Color(base);
-  const rgb = baseColor.clone().convertLinearToSRGB().toArray().map(value => value * 255);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const i = (y * size + x) * 4;
-      const grain = (random() - .5) * (paper ? 13 : 6);
-      const weave = paper ? Math.sin(x * 1.41 + y * .013) * 2 : 0;
-      const mottling = 1.6 * Math.sin(x * .063 + y * .096) * Math.sin(y * .17 - x * .011);
-      const pit = random() < .004 ? -9 : 0;
-      for (let channel = 0; channel < 3; channel++) {
-        bytes[i + channel] = Math.round(rgb[channel] + grain + weave + mottling + pit);
-      }
-      bytes[i + 3] = 255;
+function finish(kind) {
+  if (finishes.has(kind)) return finishes.get(kind);
+  const paper = kind === 'paper';
+  const steel = kind === 'steel';
+  const size = kind === 'enamel' ? 1024 : 512;
+  const random = randomGenerator(paper ? 702 : steel ? 183 : 17);
+  const wear = new Uint8Array(size * size);
+
+  // Fine irregular strokes run mostly along the direction of handling.
+  for (let line = 0; line < (paper ? 1600 : 750); line++) {
+    const startX = Math.floor(random() * size);
+    const startY = Math.floor(random() * size);
+    const length = Math.floor((paper ? 2 : 5) + random() ** 2 * (paper ? 28 : 93));
+    const angle = (random() - .5) * (paper ? .26 : 1.2);
+    const level = (paper ? 35 : 54) + random() * 112;
+    for (let j = 0; j < length; j++) {
+      const x = (startX + j) % size;
+      const y = (startY + size + Math.round(j * angle)) % size;
+      wear[y * size + x] = Math.max(wear[y * size + x], level * Math.sin(Math.PI * j / length));
     }
   }
-  const texture = new THREE.DataTexture(bytes, size, size);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  texture.needsUpdate = true;
-  surfaceMaps.set(key, texture);
-  return texture;
+
+  const diffuse = new Uint8Array(size * size * 4);
+  const relief = new Uint8Array(diffuse.length);
+  const rough = new Uint8Array(diffuse.length);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const index = y * size + x;
+      const offset = index * 4;
+      const grain = random() - .5;
+      const cloud = Math.sin(x * .011 + y * .007) * Math.sin(y * .019 - x * .009) +
+        .32 * Math.sin(y * .035 + x * .028);
+      const stroke = wear[index] / 255;
+      const edge = Math.min(x, y, size - 1 - x, size - 1 - y);
+      const rub = paper || steel ? 0 : Math.exp(-edge / 11) * Math.max(0, cloud + grain);
+      const brushed = steel ? 2.8 * Math.sin(y * 1.77 + x * .018) : 0;
+      const tone = (paper ? 241 : 235) + cloud * (paper ? 2.8 : 5) +
+        grain * 8 + brushed + stroke * (paper ? -11 : 23) + rub * 11;
+      const depth = 126 + cloud * 6 + grain * (paper ? 25 : 13) - stroke * 51 + brushed * 4;
+      const gloss = 208 + cloud * 20 + grain * 10 - stroke * 43 - rub * 16;
+      for (let k = 0; k < 3; k++) {
+        diffuse[offset + k] = Math.min(255, Math.max(0, tone));
+        relief[offset + k] = Math.min(255, Math.max(0, depth));
+        rough[offset + k] = Math.min(255, Math.max(0, gloss));
+      }
+      diffuse[offset + 3] = relief[offset + 3] = rough[offset + 3] = 255;
+    }
+  }
+  function texture(bytes, colorSpace = THREE.NoColorSpace) {
+    const map = new THREE.DataTexture(bytes, size, size);
+    map.colorSpace = colorSpace;
+    map.anisotropy = 8;
+    map.magFilter = THREE.LinearFilter;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.generateMipmaps = true;
+    map.needsUpdate = true;
+    return map;
+  }
+  const maps = { map: texture(diffuse, THREE.SRGBColorSpace),
+    bumpMap: texture(relief), roughnessMap: texture(rough) };
+  finishes.set(kind, maps);
+  return maps;
+}
+
+function drawerLabel(geometry, id) {
+  const map = new THREE.CanvasTexture(labelInk(id));
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  const ink = new THREE.Mesh(new THREE.PlaneGeometry(.084, .032),
+    new THREE.MeshStandardMaterial({ map, transparent: true, alphaTest: .06, depthWrite: false, roughness: 1 }));
+  ink.position.set(.004, .045, .0107);
+  geometry.add(ink);
 }
 
 export function roomReflections() {
-  const width = 128;
-  const height = 64;
+  const width = 256;
+  const height = 128;
   const pixels = new Uint16Array(width * height * 4);
   for (let y = 0; y < height; y++) {
     const latitude = (y / height - .5) * Math.PI;
@@ -60,7 +104,7 @@ export function roomReflections() {
       const ceiling = Math.exp(-Math.pow((dy - .81) / .23, 2));
       const bounce = Math.max(0, -.28 * dx + .36 * dy + .88 * dz) ** 14;
       const lightStrip = Math.max(0, -.16 * dx + .57 * dy + .81 * dz) ** 31;
-      const level = .027 + .26 * ceiling + .43 * bounce + 1.22 * lightStrip;
+      const level = .027 + .26 * ceiling + .43 * bounce + 1.49 * lightStrip;
       const i = (y * width + x) * 4;
       pixels[i] = THREE.DataUtils.toHalfFloat(level);
       pixels[i + 1] = THREE.DataUtils.toHalfFloat(level * .82);
@@ -171,7 +215,7 @@ function drawerHardware(group, metal, darkMetal, paper, id) {
     new THREE.Vector3(.057, handleY, .026),
     new THREE.Vector3(.061, handleY, .014)
   ]);
-  const grip = new THREE.Mesh(new THREE.TubeGeometry(handle, 36, .0075, 12, false), metal);
+  const grip = new THREE.Mesh(new THREE.TubeGeometry(handle, 52, .0075, 18, false), metal);
   grip.scale.y = .78;
   grip.position.y = handleY * (1 - grip.scale.y);
   group.add(grip);
@@ -185,6 +229,7 @@ function drawerHardware(group, metal, darkMetal, paper, id) {
     group.add(rivet);
   }
   drawerNumber(group, id);
+  drawerLabel(group, id);
 }
 
 // A single portrait geometry fits the tray when rolled sideways.
@@ -198,13 +243,15 @@ const storedRotation = drawerLean.clone().multiply(new THREE.Quaternion().setFro
 
 function folders(group, cabinetScale) {
   const stocks = ['#a87a45', '#ab7843', '#bd8d53', '#997344', '#c39961', '#b4834e'].map(tone =>
-    new THREE.MeshStandardMaterial({ map: surfaceMap(tone, true), roughness: .94 })
+    new THREE.MeshStandardMaterial({ ...finish('paper'), color: tone, roughness: .98, bumpScale: .00028 })
   );
   const stock = stocks[0];
-  const binding = new THREE.MeshStandardMaterial({ color: '#7f592e', roughness: .93 });
-  const paper = new THREE.MeshStandardMaterial({ map: surfaceMap('#f1e7cf', true), roughness: .93 });
+  const binding = new THREE.MeshStandardMaterial({ ...finish('paper'), color: '#89653b', roughness: .97, bumpScale: .0002 });
+  const paper = new THREE.MeshStandardMaterial({
+    ...finish('paper'), color: '#faf4e2', roughness: .98, bumpScale: .00019, side: THREE.DoubleSide
+  });
   const edges = new THREE.MeshStandardMaterial({ color: '#bca783', roughness: .96 });
-  const fold = new THREE.MeshStandardMaterial({ color: '#a77b46', roughness: .94 });
+  const fold = new THREE.MeshStandardMaterial({ ...finish('paper'), color: '#a77b46', roughness: .98, bumpScale: .00014 });
   const rear = -folderThickness / 2;
   const template = new THREE.Group();
   const cover = new THREE.Group();
@@ -212,13 +259,26 @@ function folders(group, cabinetScale) {
   template.add(cover);
   plate(template, stock, folderWidth, folderHeight, .0012, .0012, 0, 0, rear);
   plate(template, stock, .058, .021, .001, .002, .055, folderHeight / 2 + .005, rear);
-  plate(template, binding, .010, folderHeight - .002, folderThickness * .70, .0013, -folderWidth / 2, 0, rear);
-  plate(template, fold, .008, folderHeight - .009, .001, .0007, -folderWidth / 2 + .005, 0, rear + .002);
+  plate(template, binding, .0065, folderHeight - .002, folderThickness * .43, .00075, -folderWidth / 2, 0, rear);
+  plate(template, fold, .005, folderHeight - .009, .0006, .0005, -folderWidth / 2 + .005, 0, rear + .002);
   plate(cover, stock, folderWidth, folderHeight, .0012, .0012, folderWidth / 2, 0, -rear);
   for (const [leaf, x, z, direction] of [[template, 0, rear + .002, 1], [cover, folderWidth / 2, -rear - .004, -1]]) {
     plate(leaf, edges, folderWidth - .021, folderHeight - .020, .002, .0008, x, 0, z);
-    plate(leaf, paper, folderWidth - .023, folderHeight - .022, .0005, .0006, x + .0005, -.001,
-      z + (direction > 0 ? .002 : -.001));
+    const sheet = new THREE.PlaneGeometry(folderWidth - .023, folderHeight - .022, 24, 24);
+    const positions = sheet.attributes.position;
+    const uv = sheet.attributes.uv;
+    for (let i = 0; i < positions.count; i++) {
+      const u = uv.getX(i);
+      const v = uv.getY(i);
+      const curl = .0015 * u ** 6 * (.26 + (2 * v - 1) ** 2) +
+        .0006 * Math.sin(Math.PI * u) * Math.sin(Math.PI * v);
+      positions.setZ(i, direction * curl);
+    }
+    sheet.computeVertexNormals();
+    const topSheet = new THREE.Mesh(sheet, paper);
+    topSheet.position.set(x + .0005, -.001, z + (direction > 0 ? .00335 : -.00135));
+    topSheet.userData.isThinSheet = true;
+    leaf.add(topSheet);
   }
 
   const random = randomGenerator(932);
@@ -362,13 +422,21 @@ export function createDrawer(scene, id, center, width, height) {
   const group = new THREE.Group();
   cabinet.add(group);
 
-  const enamel = new THREE.MeshStandardMaterial({ map: surfaceMap('#646037'), metalness: .10, roughness: .73 });
-  const foldedSteel = new THREE.MeshStandardMaterial({ map: surfaceMap('#68603e'), metalness: .28, roughness: .52 });
+  const enamel = new THREE.MeshStandardMaterial({
+    ...finish('enamel'), color: '#706a42', metalness: .19, roughness: .77, bumpScale: .00044
+  });
+  const foldedSteel = new THREE.MeshStandardMaterial({
+    ...finish('enamel'), color: '#706541', metalness: .28, roughness: .67, bumpScale: .00029
+  });
   const edge = new THREE.MeshStandardMaterial({ color: '#8b7f55', metalness: .28, roughness: .47 });
-  const nickel = new THREE.MeshStandardMaterial({ color: '#c3b79c', metalness: .66, roughness: .24 });
+  const nickel = new THREE.MeshStandardMaterial({
+    ...finish('steel'), color: '#d1c5ac', metalness: .78, roughness: .32, bumpScale: .00016
+  });
   const agedMount = new THREE.MeshStandardMaterial({ color: '#665a41', metalness: .46, roughness: .49 });
-  const agedPaper = new THREE.MeshStandardMaterial({ map: surfaceMap('#c6ab77', true), roughness: .93 });
-  plate(group, enamel, drawerWidth, drawerHeight, .010, .0024, 0, 0, -.013);
+  const agedPaper = new THREE.MeshStandardMaterial({
+    ...finish('paper'), color: '#dfc397', roughness: .98, bumpScale: .00013
+  });
+  plate(group, enamel, drawerWidth, drawerHeight, .010, .0031, 0, 0, -.013);
   box(group, foldedSteel, drawerWidth - .020, .008, trayDepth, 0, -drawerHeight / 2 + .015, -trayDepth / 2);
   box(group, foldedSteel, drawerWidth - .023, .181, .006, 0, -.032, -trayDepth + .005);
   for (const sign of [-1, 1]) {
@@ -383,7 +451,7 @@ export function createDrawer(scene, id, center, width, height) {
 
   group.traverse(object => {
     if (object.isMesh && object.material.isMeshStandardMaterial) {
-      object.castShadow = true;
+      object.castShadow = !object.userData.isThinSheet;
       object.receiveShadow = true;
     }
   });
