@@ -113,6 +113,7 @@ export function createArchiveScene() {
     const model = createDrawer(scene, id, center, width * scale, height * scale);
     return {
       id,
+      presentFolder: model.presentFolder,
       place(amount) {
         for (const cover of covers.get(id)) cover.visible = amount === 0;
         model.place(amount);
