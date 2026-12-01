@@ -1,6 +1,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import { createArchiveScene, defaultView, drawerViews, photo } from './archive-scene.js';
 import { createPhotoProjection } from './photo-projection.js';
+import { drawerLabels } from './archive-labels.js';
 
 const photograph = document.querySelector('#archive-image');
 const frame = photograph.parentElement;
@@ -13,7 +14,7 @@ const status = document.querySelector('#status');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const cameraDuration = 1250;
 const drawerDuration = 500 / 1.5;
-const folderDuration = 1090;
+const folderDuration = 1090 / .75;
 const openingLead = 290;
 const ease = t => t * t * (3 - 2 * t);
 const mix = THREE.MathUtils.lerp;
@@ -99,7 +100,7 @@ async function start() {
   }
 
   function resize(frameRect, roomRect) {
-    const pixelRatio = Math.min(devicePixelRatio || 1, 1.75, 2100 / roomRect.width);
+    const pixelRatio = Math.min(devicePixelRatio || 1, 2, 2304 / roomRect.width);
     renderer.setSize(Math.max(1, Math.round(roomRect.width * pixelRatio)),
       Math.max(1, Math.round(roomRect.height * pixelRatio)), false);
     canvas.style.left = `${roomRect.left - frameRect.left}px`;
@@ -144,6 +145,7 @@ async function start() {
       projection.render(model.camera, frameRect.width, frameRect.height);
     }
     projection.show(!atStart);
+    projection.setOpen(openDrawer ? activeDrawer.id : null);
     if (openDrawer) {
       if (folderChanged || (resized && folderProgress > 0)) {
         activeDrawer.presentFolder(folderProgress, model.camera, frameRect, roomRect);
@@ -214,7 +216,7 @@ async function start() {
       shadowsChanged = true;
       const expanded = amount > 0;
       drawer.button.setAttribute('aria-expanded', String(expanded));
-      drawer.button.setAttribute('aria-label', `${drawer.id}번 서랍 ${expanded ? '닫기' : '열기'}`);
+      drawer.button.setAttribute('aria-label', `${drawer.id}번 서랍 ${drawerLabels[drawer.id].text} ${expanded ? '닫기' : '열기'}`);
     }
 
     if (transition) {
@@ -260,6 +262,7 @@ async function start() {
   }
 
   for (const drawer of drawers) {
+    drawer.button.setAttribute('aria-label', `${drawer.id}번 서랍 ${drawerLabels[drawer.id].text} 열기`);
     drawer.button.addEventListener('click', () => {
       if (!halted) select(requestedDrawer === drawer ? null : drawer);
     });
