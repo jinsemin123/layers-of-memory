@@ -24,57 +24,58 @@ const bounds = {
   left: lowerLeft.x, right: upperRight.x, bottom: lowerLeft.y, top: upperRight.y
 };
 
-function roomSurfaces(scene, texture, openDrawers) {
-  const common = {
-    artwork: { value: texture },
-    cutouts: { value: cutouts.map(({ x, y, width, height }) => new THREE.Vector4(x, y, x + width, y + height)) },
-    opening: { value: openDrawers }
-  };
-  function surface(vertices, front = false, drawOrder = 0) {
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices.flat(), 3));
-    geometry.setIndex([0, 1, 2, 0, 2, 3]);
-    const material = new THREE.ShaderMaterial({
-      side: THREE.DoubleSide,
-      uniforms: { ...common, isFront: { value: front } },
-      vertexShader: `
-        varying vec3 roomPoint;
-        void main() {
-          roomPoint = position;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }`,
-      fragmentShader: `
-        uniform sampler2D artwork;
-        uniform vec4 cutouts[4];
-        uniform vec4 opening;
-        uniform bool isFront;
-        varying vec3 roomPoint;
-        void main() {
-          // Project from the reference photograph's reconstructed camera.
-          vec2 pixel = vec2(836.0, 435.0) + vec2(roomPoint.x, -roomPoint.y) * 1380.0 / (3.22 - roomPoint.z);
-          if (isFront) {
-            for (int i = 0; i < 4; i++) {
-              vec4 rect = cutouts[i];
-              if (opening[i] > 0.0 && all(greaterThanEqual(pixel, rect.xy)) && all(lessThanEqual(pixel, rect.zw))) discard;
-            }
-          }
-          vec2 uv = vec2(pixel.x / 1672.0, 1.0 - pixel.y / 941.0);
-          gl_FragColor = texture2D(artwork, clamp(uv, vec2(0.0), vec2(1.0)));
-          #include <colorspace_fragment>
-        }`
-    });
+function roomSurfaces(scene, texture) {
+  // Use the standard texture pipeline on every GPU. Sample the original
+  // camera projection into a fine mesh so oblique views keep the same UVs.
+  const material = new THREE.MeshBasicMaterial({
+    map: texture, side: THREE.DoubleSide, toneMapped: false
+  });
+  function surface(origin, across, up, columns = 1, rows = 1) {
+    const geometry = new THREE.PlaneGeometry(1, 1, columns, rows);
+    const position = geometry.attributes.position;
+    const uv = geometry.attributes.uv;
+    for (let i = 0; i < position.count; i++) {
+      const u = position.getX(i) + .5;
+      const v = position.getY(i) + .5;
+      const x = origin[0] + across[0] * u + up[0] * v;
+      const y = origin[1] + across[1] * u + up[1] * v;
+      const z = origin[2] + across[2] * u + up[2] * v;
+      const projection = focal / (distance - z);
+      position.setXYZ(i, x, y, z);
+      uv.setXY(i, (principal.x + x * projection) / photo.width,
+        1 - (principal.y - y * projection) / photo.height);
+    }
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.renderOrder = drawOrder;
     scene.add(mesh);
+    return mesh;
+  }
+
+  // Photo tiles over the four openings are removed individually. The
+  // neighboring tiles still occlude any part of a drawer behind the facade.
+  const leftEdge = 210, rightEdge = 1462, ceiling = 138, floor = 770;
+  const xs = [...new Set([leftEdge, rightEdge, ...cutouts.flatMap(({x, width}) => [x, x + width])])].sort((a, b) => a - b);
+  const ys = [...new Set([ceiling, floor, ...cutouts.flatMap(({y, height}) => [y, y + height])])].sort((a, b) => a - b);
+  const covers = new Map(cutouts.map(({ id }) => [id, []]));
+  for (let i = 1; i < xs.length; i++) {
+    for (let j = 1; j < ys.length; j++) {
+      const x = xs[i - 1], y = ys[j - 1];
+      const right = xs[i], bottom = ys[j];
+      const mesh = surface(frontPoint(x, bottom).toArray(), [(right - x) * scale, 0, 0], [0, (bottom - y) * scale, 0]);
+      const drawer = cutouts.find(rect => x >= rect.x && right <= rect.x + rect.width &&
+        y >= rect.y && bottom <= rect.y + rect.height);
+      if (drawer) covers.get(drawer.id).push(mesh);
+    }
   }
 
   const { left, right, bottom, top } = bounds;
   const z = distanceFromSource;
-  surface([[left, bottom, 0], [right, bottom, 0], [right, top, 0], [left, top, 0]], true);
-  surface([[left, bottom, 0], [left, bottom, z], [left, top, z], [left, top, 0]]);
-  surface([[right, bottom, z], [right, bottom, 0], [right, top, 0], [right, top, z]]);
-  surface([[left, bottom, z], [right, bottom, z], [right, bottom, 0], [left, bottom, 0]]);
-  surface([[left, top, 0], [right, top, 0], [right, top, z], [left, top, z]]);
+  const height = top - bottom;
+  const width = right - left;
+  surface([left, bottom, 0], [0, 0, z], [0, height, 0], 64);
+  surface([right, bottom, 0], [0, 0, z], [0, height, 0], 64);
+  surface([left, bottom, 0], [width, 0, 0], [0, 0, z], 1, 64);
+  surface([left, top, 0], [width, 0, 0], [0, 0, z], 1, 64);
+  return covers;
 }
 
 function lighting(scene) {
@@ -107,8 +108,7 @@ export function createArchiveScene(image) {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
   texture.needsUpdate = true;
-  const openings = new THREE.Vector4();
-  roomSurfaces(scene, texture, openings);
+  const covers = roomSurfaces(scene, texture);
   lighting(scene);
 
   const camera = new THREE.PerspectiveCamera(
@@ -117,13 +117,13 @@ export function createArchiveScene(image) {
   );
   camera.setViewOffset(photo.width, photo.height, photo.width / 2 - principal.x, photo.height / 2 - principal.y, photo.width, photo.height);
 
-  const drawers = cutouts.map(({ id, x, y, width, height }, i) => {
+  const drawers = cutouts.map(({ id, x, y, width, height }) => {
     const center = frontPoint(x + width / 2, y + height / 2);
     const model = createDrawer(scene, id, center, width * scale, height * scale);
     return {
       id,
       place(amount) {
-        openings.setComponent(i, amount);
+        for (const cover of covers.get(id)) cover.visible = amount === 0;
         model.place(amount);
       },
       project() {
