@@ -20,7 +20,7 @@
    py -m http.server 8765 --bind 127.0.0.1
    ```
 
-4. 터미널을 켜 둔 상태로 Chrome 또는 Edge 주소창에서 **http://127.0.0.1:8765/** 를 엽니다.
+4. 터미널을 켜 둔 상태로 Chrome 또는 Edge 주소창에서 **http://127.0.0.1:8765/** 를 엽니다. 모듈을 불러오려면 HTTP 주소에서 열어야 합니다.
 5. 중앙의 10번 서랍을 누르면 서랍이 열립니다. 열린 서랍을 다시 누르거나 **처음 시점**을 누르면 닫힙니다. 키보드에서는 Tab으로 서랍 버튼에 이동한 뒤 Enter를 누르고, Esc로 닫을 수 있습니다. **공간만 보기**를 누르면 소개 문구가 숨겨집니다.
 6. 다 보고 나면 터미널에서 **Ctrl+C**를 눌러 서버를 끕니다.
 
@@ -28,9 +28,9 @@ Windows에서 폴더를 터미널로 열려면 탐색기에서 해당 폴더를 
 
 ## GitHub Pages에서 열기
 
-1. `index.html`, `style.css`, `room.js`, `assets/`, `.nojekyll`을 GitHub 저장소의 같은 브랜치 최상위에 둡니다.
+1. `index.html`, `style.css`, `room.js`, `drawer-scene.js`, `assets/`, `vendor/`, `.nojekyll`을 GitHub 저장소의 같은 브랜치 최상위에 둡니다.
 2. 저장소의 **Settings → Pages**에서 **Source → Deploy from a branch**를 선택합니다.
 3. 파일을 올린 브랜치와 **/(root)** 를 선택하고 **Save**를 누릅니다.
 4. 배포가 끝나면 Pages 설정에 표시되는 **Visit site**를 누릅니다.
 
-HTML, CSS와 JavaScript의 Canvas 2D 합성으로 실행됩니다. 빌드 단계, API 키, 백엔드가 필요하지 않습니다.
+HTML, CSS와 저장소에 포함된 Three.js로 실행됩니다. 서랍 개폐에는 WebGL이 필요합니다. 빌드 단계, API 키, 백엔드가 필요하지 않습니다.
