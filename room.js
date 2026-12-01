@@ -13,7 +13,7 @@ const status = document.querySelector('#status');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const cameraDuration = 1250;
 const drawerDuration = 500 / 1.5;
-const folderDuration = 2180;
+const folderDuration = 1090;
 const openingLead = 290;
 const ease = t => t * t * (3 - 2 * t);
 const mix = THREE.MathUtils.lerp;
