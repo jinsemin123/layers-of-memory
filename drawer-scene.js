@@ -1,27 +1,10 @@
 import * as THREE from './vendor/three.module.min.js';
 
-export const photo = { width: 1672, height: 941 };
-export const crop = { x: 828, y: 339, width: 292, height: 301 };
-export const aperture = { x: 851, y: 364, width: 188, height: 127 };
-
-// The image is a design render without camera metadata. Use a local off-axis
-// projection: the drawer opening matches the photographed rectangle at z = 0.
-const opticalCenter = new THREE.Vector2(836, 160);
-const focalLength = 1380;
-const cabinetDistance = 3.22;
-const unitsPerPixel = cabinetDistance / focalLength;
-const drawerWidth = aperture.width * unitsPerPixel;
-const drawerHeight = aperture.height * unitsPerPixel;
+// Model dimensions are the calibration of the original central 10 drawer.
+const drawerWidth = 188 * 3.22 / 1380;
+const drawerHeight = 127 * 3.22 / 1380;
 const trayDepth = .59;
 const travel = .50;
-
-function onCabinet(x, y) {
-  return new THREE.Vector3(
-    (x - opticalCenter.x) * unitsPerPixel,
-    (opticalCenter.y - y) * unitsPerPixel,
-    0
-  );
-}
 
 function randomGenerator(seed) {
   return () => {
@@ -30,7 +13,11 @@ function randomGenerator(seed) {
   };
 }
 
+const surfaceMaps = new Map();
+
 function surfaceMap(base, paper = false) {
+  const key = `${base}:${paper}`;
+  if (surfaceMaps.has(key)) return surfaceMaps.get(key);
   const size = 256;
   const bytes = new Uint8Array(size * size * 4);
   const random = randomGenerator(paper ? 702 : 17);
@@ -55,10 +42,11 @@ function surfaceMap(base, paper = false) {
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
   texture.needsUpdate = true;
+  surfaceMaps.set(key, texture);
   return texture;
 }
 
-function roomReflections() {
+export function roomReflections() {
   const width = 128;
   const height = 64;
   const pixels = new Uint16Array(width * height * 4);
@@ -71,7 +59,8 @@ function roomReflections() {
       const dz = Math.cos(latitude) * Math.sin(longitude);
       const ceiling = Math.exp(-Math.pow((dy - .81) / .23, 2));
       const bounce = Math.max(0, -.28 * dx + .36 * dy + .88 * dz) ** 14;
-      const level = .027 + .26 * ceiling + .43 * bounce;
+      const lightStrip = Math.max(0, -.16 * dx + .57 * dy + .81 * dz) ** 31;
+      const level = .027 + .26 * ceiling + .43 * bounce + 1.22 * lightStrip;
       const i = (y * width + x) * 4;
       pixels[i] = THREE.DataUtils.toHalfFloat(level);
       pixels[i + 1] = THREE.DataUtils.toHalfFloat(level * .82);
@@ -125,7 +114,7 @@ function plate(parent, material, w, h, d, bevel, x, y, z) {
   return mesh;
 }
 
-function drawerNumber(group) {
+function drawerNumber(group, id) {
   const one = new THREE.Shape();
   one.moveTo(-.008, .004);
   one.lineTo(-.003, .009);
@@ -139,17 +128,36 @@ function drawerNumber(group) {
   one.lineTo(-.004, .005);
   one.lineTo(-.008, .003);
   const zero = new THREE.Shape();
-  zero.absellipse(.010, 0, .0054, .009, 0, Math.PI * 2, false);
+  zero.absellipse(0, 0, .0054, .009, 0, Math.PI * 2, false);
   const hole = new THREE.Path();
-  hole.absellipse(.010, 0, .0031, .0071, 0, Math.PI * 2, true);
+  hole.absellipse(0, 0, .0031, .0071, 0, Math.PI * 2, true);
   zero.holes.push(hole);
+  const seven = new THREE.Shape();
+  seven.moveTo(-.005, .009);
+  seven.lineTo(.005, .009);
+  seven.lineTo(.005, .006);
+  seven.lineTo(-.001, -.009);
+  seven.lineTo(-.004, -.009);
+  seven.lineTo(.002, .006);
+  seven.lineTo(-.005, .006);
+  const six = new THREE.Shape();
+  six.moveTo(.004, .009);
+  six.bezierCurveTo(-.009, .008, -.009, -.009, 0, -.009);
+  six.bezierCurveTo(.009, -.009, .008, .004, -.002, .001);
+  six.quadraticCurveTo(-.002, .005, .005, .007);
+  const sixHole = new THREE.Path();
+  sixHole.absellipse(.0002, -.004, .0026, .0033, 0, Math.PI * 2, true);
+  six.holes.push(sixHole);
+  const glyphs = { 0: zero, 1: one, 6: six, 7: seven };
   const paint = new THREE.MeshBasicMaterial({ color: '#d9c99d' });
-  const number = new THREE.Mesh(new THREE.ShapeGeometry([one, zero], 12), paint);
-  number.position.set(-.170, .110, .0028);
-  group.add(number);
+  for (const [column, digit] of String(id).padStart(2, '0').split('').entries()) {
+    const number = new THREE.Mesh(new THREE.ShapeGeometry(glyphs[digit], 12), paint);
+    number.position.set(-.176 + column * .014, .110, .0028);
+    group.add(number);
+  }
 }
 
-function drawerHardware(group, metal, darkMetal, paper) {
+function drawerHardware(group, metal, darkMetal, paper, id) {
   const handleY = -.054;
   for (const sign of [-1, 1]) {
     plate(group, darkMetal, .026, .027, .007, .003, sign * .063, handleY, .003);
@@ -176,7 +184,7 @@ function drawerHardware(group, metal, darkMetal, paper) {
     rivet.position.set(.004 + sign * .048, .043, .010);
     group.add(rivet);
   }
-  drawerNumber(group);
+  drawerNumber(group, id);
 }
 
 function folders(group) {
@@ -204,37 +212,21 @@ function folders(group) {
   }
 }
 
-function stationaryPocket(scene, center) {
+function stationaryPocket(parent) {
   const pocket = new THREE.Group();
-  pocket.position.copy(center);
-  scene.add(pocket);
+  parent.add(pocket);
   const dark = new THREE.MeshStandardMaterial({ color: '#252113', roughness: .93 });
   const back = new THREE.MeshBasicMaterial({ color: '#19160e' });
-  box(pocket, back, drawerWidth, drawerHeight, .006, 0, 0, -trayDepth - .036);
-  box(pocket, dark, drawerWidth, .011, trayDepth + .037, 0, drawerHeight / 2, -trayDepth / 2);
-  box(pocket, dark, drawerWidth, .011, trayDepth + .037, 0, -drawerHeight / 2, -trayDepth / 2);
+  // A pocket slightly larger than the aperture keeps the cutout filled at oblique angles.
+  box(pocket, back, drawerWidth + .018, drawerHeight + .018, .006, 0, 0, -trayDepth - .036);
+  box(pocket, dark, drawerWidth + .018, .011, trayDepth + .038, 0, drawerHeight / 2 + .004, -trayDepth / 2 - .020);
+  box(pocket, dark, drawerWidth + .018, .011, trayDepth + .038, 0, -drawerHeight / 2 - .004, -trayDepth / 2 - .020);
   for (const sign of [-1, 1]) {
-    box(pocket, dark, .009, drawerHeight, trayDepth + .036, sign * drawerWidth / 2, 0, -trayDepth / 2);
-  }
-
-  // Depth-only cabinet front. Geometry still inside the cabinet can be seen
-  // through the drawer opening, while the original photograph stays visible.
-  const mask = new THREE.MeshBasicMaterial({ colorWrite: false });
-  const w = drawerWidth;
-  const h = drawerHeight;
-  const depthMask = [
-    [2, 4, -w / 2 - 1, 0], [2, 4, w / 2 + 1, 0],
-    [w, 2, 0, h / 2 + 1], [w, 2, 0, -h / 2 - 1]
-  ];
-  for (const [width, height, x, y] of depthMask) {
-    const occluder = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mask);
-    occluder.position.set(x, y, .0001);
-    occluder.renderOrder = -2;
-    pocket.add(occluder);
+    box(pocket, dark, .009, drawerHeight + .018, trayDepth + .038, sign * (drawerWidth / 2 + .004), 0, -trayDepth / 2 - .020);
   }
 }
 
-function contactShadow(scene, center) {
+function contactShadow(parent) {
   const material = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
     uniforms: { strength: { value: 0 } },
@@ -249,28 +241,25 @@ function contactShadow(scene, center) {
     }`
   });
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(.63, .28), material);
-  shadow.position.set(center.x + .023, center.y - drawerHeight / 2 - .077, .001);
-  scene.add(shadow);
+  shadow.position.set(.023, -drawerHeight / 2 - .077, .001);
+  parent.add(shadow);
   return shadow;
 }
 
-export function createDrawerScene() {
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(2 * Math.atan(photo.height / (2 * focalLength))), photo.width / photo.height, .05, 15);
-  camera.position.z = cabinetDistance;
-  camera.setViewOffset(photo.width, photo.height, crop.x + photo.width / 2 - opticalCenter.x, crop.y + photo.height / 2 - opticalCenter.y, crop.width, crop.height);
-  camera.updateMatrixWorld();
-
-  const center = onCabinet(aperture.x + aperture.width / 2, aperture.y + aperture.height / 2);
-  stationaryPocket(scene, center);
-  const shadow = contactShadow(scene, center);
+export function createDrawer(scene, id, center, width, height) {
+  const cabinet = new THREE.Group();
+  cabinet.position.copy(center);
+  cabinet.scale.set(width / drawerWidth, height / drawerHeight, 1);
+  scene.add(cabinet);
+  stationaryPocket(cabinet);
+  const shadow = contactShadow(cabinet);
   const group = new THREE.Group();
-  group.position.copy(center);
-  scene.add(group);
-  const enamel = new THREE.MeshStandardMaterial({ map: surfaceMap('#665d36'), metalness: .10, roughness: .76 });
+  cabinet.add(group);
+
+  const enamel = new THREE.MeshStandardMaterial({ map: surfaceMap('#646037'), metalness: .10, roughness: .73 });
   const foldedSteel = new THREE.MeshStandardMaterial({ map: surfaceMap('#68603e'), metalness: .28, roughness: .52 });
   const edge = new THREE.MeshStandardMaterial({ color: '#8b7f55', metalness: .28, roughness: .47 });
-  const nickel = new THREE.MeshStandardMaterial({ color: '#afa286', metalness: .67, roughness: .29 });
+  const nickel = new THREE.MeshStandardMaterial({ color: '#c3b79c', metalness: .66, roughness: .24 });
   const agedMount = new THREE.MeshStandardMaterial({ color: '#665a41', metalness: .46, roughness: .49 });
   const agedPaper = new THREE.MeshStandardMaterial({ map: surfaceMap('#c6ab77', true), roughness: .93 });
   plate(group, enamel, drawerWidth, drawerHeight, .010, .0024, 0, 0, -.013);
@@ -284,7 +273,7 @@ export function createDrawerScene() {
     box(group, agedMount, .004, .006, trayDepth - .028, x + sign * .009, -.083, -trayDepth / 2);
   }
   folders(group);
-  drawerHardware(group, nickel, agedMount, agedPaper);
+  drawerHardware(group, nickel, agedMount, agedPaper, id);
 
   group.traverse(object => {
     if (object.isMesh && object.material.isMeshStandardMaterial) {
@@ -292,47 +281,21 @@ export function createDrawerScene() {
       object.receiveShadow = true;
     }
   });
-  scene.environment = roomReflections();
-  scene.environmentIntensity = .65;
-  scene.add(new THREE.HemisphereLight('#f9eacd', '#5b4e33', 1.52));
-  const key = new THREE.DirectionalLight('#ffdeb0', 1.77);
-  key.position.set(-.16, 1.8, .9);
-  key.castShadow = true;
-  key.shadow.mapSize.set(1024, 1024);
-  key.shadow.camera.left = -1;
-  key.shadow.camera.right = 1;
-  key.shadow.camera.top = 1;
-  key.shadow.camera.bottom = -1;
-  key.shadow.camera.near = .1;
-  key.shadow.camera.far = 5;
-  key.shadow.normalBias = .0025;
-  key.shadow.bias = -.0003;
-  key.shadow.radius = 2;
-  key.target.position.copy(center);
-  scene.add(key, key.target);
-  const fill = new THREE.DirectionalLight('#fff0dc', .51);
-  fill.position.set(1, .25, 2);
-  scene.add(fill);
-
-  const corner = new THREE.Vector3();
-  const origin = group.position.z;
   function place(amount) {
-    // The group rides straight along the rails at constant height and rotation.
-    group.position.z = origin + amount * travel;
+    cabinet.visible = amount > 0;
+    group.position.z = amount * travel;
     shadow.material.uniforms.strength.value = .52 * amount;
   }
 
-  function frontBounds() {
-    corner.set(center.x - drawerWidth / 2, center.y + drawerHeight / 2, group.position.z).project(camera);
-    const x = crop.x + (corner.x + 1) * crop.width / 2;
-    const y = crop.y + (1 - corner.y) * crop.height / 2;
-    corner.set(center.x + drawerWidth / 2, center.y - drawerHeight / 2, group.position.z).project(camera);
-    return {
-      x, y,
-      width: crop.x + (corner.x + 1) * crop.width / 2 - x,
-      height: crop.y + (1 - corner.y) * crop.height / 2 - y
-    };
+  function frontCorners() {
+    const x = width / 2;
+    const y = height / 2;
+    const z = group.position.z;
+    return [[-x, y], [x, y], [x, -y], [-x, -y]].map(([dx, dy]) =>
+      new THREE.Vector3(center.x + dx, center.y + dy, z)
+    );
   }
 
-  return { scene, camera, place, frontBounds };
+  place(0);
+  return { place, frontCorners };
 }
