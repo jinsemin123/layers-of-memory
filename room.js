@@ -2,6 +2,7 @@ import * as THREE from './vendor/three.module.min.js';
 import { createArchiveScene, defaultView, drawerViews, photo } from './archive-scene.js';
 import { createPhotoProjection } from './photo-projection.js';
 import { drawerLabels } from './archive-labels.js';
+import { createPortfolioPages } from './portfolio-pages.js';
 
 const photograph = document.querySelector('#archive-image');
 const frame = photograph.parentElement;
@@ -16,6 +17,9 @@ const readingNav = document.querySelector('.reading-nav');
 const readingPrevious = document.querySelector('#reading-previous');
 const readingNext = document.querySelector('#reading-next');
 const readingPosition = document.querySelector('#reading-position');
+const imageViewer = document.querySelector('#portfolio-viewer');
+const largeImage = imageViewer.querySelector('img');
+const imageCaption = imageViewer.querySelector('figcaption');
 const status = document.querySelector('#status');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const cameraDuration = 1250;
@@ -89,6 +93,7 @@ async function start() {
     amount: 0,
     renderedAmount: 0
   }));
+  const portfolio = createPortfolioPages(schedule);
   let currentView = defaultView;
   let cameraTarget = null;
   let cameraTransition = null;
@@ -267,7 +272,10 @@ async function start() {
   }
 
   function select(drawer) {
+    if (imageViewer.open) return;
     requestedDrawer = drawer;
+    portfolio.prepare(drawer);
+    room.classList.remove('portfolio-image-target');
     if (!drawer) focusReadingPosition = false;
     readingStart.disabled = !atHome();
     readingNav.hidden = true;
@@ -302,7 +310,7 @@ async function start() {
   }
 
   function readDrawer(drawer, moveFocus = false) {
-    if (!drawer || halted || (!atHome() && !isReading())) return false;
+    if (!drawer || halted || imageViewer.open || (!atHome() && !isReading())) return false;
     if (focusedView && drawer !== activeDrawer && introOverride !== null) {
       introOverride = null;
       updateIntro();
@@ -329,8 +337,31 @@ async function start() {
   readingPrevious.addEventListener('click', () => turnRecord(-1));
   readingNext.addEventListener('click', () => turnRecord(1));
 
+  function pointedImage(event) {
+    if (!halted && !imageViewer.open && isReading()) {
+      return portfolio.imageAt(activeDrawer, renderCamera, canvas.getBoundingClientRect(), event.clientX, event.clientY);
+    }
+    return null;
+  }
+
+  room.addEventListener('pointermove', event => room.classList.toggle('portfolio-image-target', Boolean(pointedImage(event))));
+  room.addEventListener('pointerleave', () => room.classList.remove('portfolio-image-target'));
+  room.addEventListener('click', event => {
+    const figure = event.detail > 0 && pointedImage(event);
+    if (!figure) return;
+    event.preventDefault();
+    event.stopPropagation();
+    largeImage.src = figure.src;
+    largeImage.alt = figure.caption;
+    imageCaption.textContent = figure.caption;
+    imageViewer.showModal();
+  }, { capture: true });
+  imageViewer.addEventListener('click', event => {
+    if (event.target === imageViewer) imageViewer.close();
+  });
+
   window.addEventListener('keydown', event => {
-    if (halted || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (halted || imageViewer.open || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === 'Escape') {
       select(null);
     } else if (isReading() && !event.shiftKey && !event.repeat &&

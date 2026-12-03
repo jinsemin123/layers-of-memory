@@ -7,6 +7,7 @@
 <title>LAYERS OF MEMORY — 기억의 지층</title>
 <link rel="stylesheet" href="./style.css">
 <link rel="stylesheet" href="./archive-reading.css">
+<link rel="stylesheet" href="./portfolio-viewer.css">
 </head>
 <body>
 <main class="archive">
@@ -46,6 +47,13 @@
  </nav>
 </footer>
 </main>
+<dialog id="portfolio-viewer" aria-labelledby="portfolio-image-caption">
+  <form method="dialog"><button type="submit" autofocus>닫기</button></form>
+  <figure>
+    <img alt="">
+    <figcaption id="portfolio-image-caption"></figcaption>
+  </figure>
+</dialog>
 <script type="module" src="./room.js"></script>
 </body>
 </html>
