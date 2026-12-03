@@ -114,6 +114,7 @@ export function createArchiveScene() {
     return {
       id,
       presentFolder: model.presentFolder,
+      documents: model.documents,
       place(amount) {
         for (const cover of covers.get(id)) cover.visible = amount === 0;
         model.place(amount);

@@ -1,0 +1,15 @@
+#portfolio-viewer {
+  width: min(88vw, 1400px);
+  max-height: 92dvh;
+  padding: .85rem;
+  color: #eadcc0;
+  background: #211a14;
+  border: 1px solid #94734f;
+}
+
+#portfolio-viewer::backdrop { background: rgb(13 10 7 / .86); }
+#portfolio-viewer form { display: flex; justify-content: flex-end; }
+#portfolio-viewer figure { margin: .6rem 0 0; }
+#portfolio-viewer img { display: block; width: 100%; height: 76dvh; object-fit: contain; }
+#portfolio-viewer figcaption { margin-top: .62rem; text-align: center; }
+#room.portfolio-image-target { cursor: zoom-in; }

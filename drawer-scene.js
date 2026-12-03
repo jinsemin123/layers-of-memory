@@ -386,6 +386,7 @@ function contactShadow(parent) {
 
 function extractFolder(scene, entries, id) {
   const { mount, folder, cover, front, inside } = entries[2];
+  const documents = ['left-document', 'right-document'].map(name => folder.getObjectByName(name));
   const origin = new THREE.Vector3();
   const destination = new THREE.Vector3();
   const ray = new THREE.Vector3();
@@ -398,7 +399,7 @@ function extractFolder(scene, entries, id) {
     return t * t * (3 - 2 * t);
   };
 
-  return function present(progress, camera, frameRect, roomRect) {
+  function presentFolder(progress, camera, frameRect, roomRect) {
     for (const [index, entry] of entries.entries()) {
       const delay = index * .0075;
       const slide = THREE.MathUtils.clamp((progress - delay) / .125, 0, 1);
@@ -452,7 +453,9 @@ function extractFolder(scene, entries, id) {
     cover.rotation.y = -Math.PI * unfold;
     front.morphTargetInfluences[0] = Math.sin(Math.PI * unfold);
     for (const surface of inside) surface.visible = unfold > 0;
-  };
+  }
+
+  return { presentFolder, documents };
 }
 
 export function createDrawer(scene, id, center, width, height) {
@@ -489,7 +492,7 @@ export function createDrawer(scene, id, center, width, height) {
     box(group, nickel, .008, .018, trayDepth - .02, x + sign * .005, -.090, -trayDepth / 2);
     box(group, agedMount, .004, .006, trayDepth - .028, x + sign * .009, -.083, -trayDepth / 2);
   }
-  const presentFolder = extractFolder(scene, folders(group, cabinet.scale), id);
+  const { presentFolder, documents } = extractFolder(scene, folders(group, cabinet.scale), id);
   drawerHardware(group, nickel, agedMount, agedPaper, id);
 
   group.traverse(object => {
@@ -514,5 +517,5 @@ export function createDrawer(scene, id, center, width, height) {
   }
 
   place(0);
-  return { place, frontCorners, presentFolder };
+  return { place, frontCorners, presentFolder, documents };
 }
