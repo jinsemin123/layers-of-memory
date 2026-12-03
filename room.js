@@ -302,7 +302,7 @@ async function start() {
     const text = `${number} / ${total} · ${drawerLabels[activeDrawer.id].text}`;
     if (readingPosition.textContent !== text) readingPosition.textContent = text;
     readingPrevious.disabled = index === 0;
-    readingNext.disabled = index === drawers.length - 1;
+    readingNext.setAttribute('aria-label', index === drawers.length - 1 ? '처음 화면으로 돌아가기' : '다음 기록');
     if (focusReadingPosition) {
       focusReadingPosition = false;
       readingPosition.focus({ preventScroll: true });
@@ -321,7 +321,14 @@ async function start() {
   }
 
   function turnRecord(direction) {
-    if (isReading()) readDrawer(drawers[drawers.indexOf(activeDrawer) + direction], true);
+    if (!isReading() || imageViewer.open) return;
+    const index = drawers.indexOf(activeDrawer) + direction;
+    if (index === drawers.length) {
+      sceneOnlyPreference = false;
+      select(null);
+    } else {
+      readDrawer(drawers[index], true);
+    }
   }
 
   for (const drawer of drawers) {
